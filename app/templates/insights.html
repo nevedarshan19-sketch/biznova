@@ -1,0 +1,7 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui with context %}
+{% block title %}Insights{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">DECISION SUPPORT</p><h1>Business insights<span class="accent-dot">.</span></h1><p class="page-description">Deterministic, explainable observations computed only from your recorded transactions — no fabricated figures or black-box predictions.</p></div></div>
+{% if items %}<div class="stack">{% for item in items %}<article class="card form-card insight-card insight-{{ item.severity }}"><div class="section-title"><span class="icon-tile">{{ ui.icon('alert' if item.severity in ['warning','danger'] else 'check') }}</span><div><p class="eyebrow">{{ item.severity|upper }}</p><h2>{{ item.title }}</h2></div></div><p>{{ item.body }}</p><p class="hint"><strong>Basis:</strong> {{ item.basis }}</p></article>{% endfor %}</div>{% else %}<section class="card">{{ ui.empty('Not enough data yet', 'Record sales and purchases to generate insights.', '/sales/new', 'Record sale') }}</section>{% endif %}
+{% endblock %}

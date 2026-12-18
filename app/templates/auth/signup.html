@@ -1,0 +1,25 @@
+{% extends 'base.html' %}
+{% block title %}Create workspace{% endblock %}
+{% block content %}
+<div class="auth-card card">
+  <p class="eyebrow">START A WORKSPACE</p>
+  <h1>Create your business<span class="accent-dot">.</span></h1>
+  <p class="muted">Each workspace has its own staff, branches, catalogue, invoices and settings.</p>
+  {{ ui.error_summary() }}
+  <form method="post" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Business name<input name="business_name" required maxlength="120" value="{{ form.get('business_name','') }}"></label>
+    <div class="form-grid-2">
+      <label>Your name<input name="display_name" required maxlength="120" value="{{ form.get('display_name','') }}"></label>
+      <label>Username<input name="username" required maxlength="40" value="{{ form.get('username','') }}"></label>
+    </div>
+    <label>GST state code
+      <select name="state_code">{% for code, name in [('27','Maharashtra (27)'),('29','Karnataka (29)'),('07','Delhi (07)'),('33','Tamil Nadu (33)'),('36','Telangana (36)'),('24','Gujarat (24)'),('09','Uttar Pradesh (09)'),('19','West Bengal (19)'),('06','Haryana (06)'),('32','Kerala (32)')] %}<option value="{{ code }}">{{ name }}</option>{% endfor %}</select>
+    </label>
+    <label>Password<input type="password" name="password" required minlength="12" maxlength="128" autocomplete="new-password"></label>
+    <label>Confirm password<input type="password" name="confirm_password" required minlength="12" maxlength="128" autocomplete="new-password"></label>
+    <button class="btn btn-primary" type="submit">{{ ui.icon('plus') }}Create workspace</button>
+  </form>
+  <p class="hint">Already have an account? <a href="/auth/login">Sign in</a>.</p>
+</div>
+{% endblock %}

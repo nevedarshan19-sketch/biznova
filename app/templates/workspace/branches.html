@@ -1,0 +1,32 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui with context %}
+{% block title %}Branches{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">WORKSPACE</p><h1>Branches<span class="accent-dot">.</span></h1><p class="page-description">Separate stock balances and transactions by location while keeping one business ledger.</p></div></div>
+{{ ui.error_summary() }}
+<section class="card">
+  <div class="card-heading"><div><h2>Locations</h2><p class="muted">Switch the active branch from the top bar. Opening and branch stock are tracked in the ledger.</p></div></div>
+  <div class="table-wrap"><table class="data-table">
+    <thead><tr><th>Branch</th><th>State</th><th>Status</th><th>Actions</th></tr></thead>
+    <tbody>{% for branch in branches %}
+    <tr><td><strong>{{ branch.name }}</strong> <span class="mono muted">{{ branch.code }}</span>{% if branch.is_default %} <span class="badge badge-success">Default</span>{% endif %}<div class="muted">{{ branch.address or '' }} {{ branch.phone or '' }}</div></td><td>{{ branch.state_code }}</td><td><span class="badge {{ 'badge-success' if branch.is_active else 'badge-warning' }}">{{ 'Active' if branch.is_active else 'Inactive' }}</span></td><td class="heading-actions">
+      {% if not branch.is_default %}<form method="post" action="/branches/{{ branch.id }}/default"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-secondary btn-small" type="submit">Make default</button></form>{% endif %}
+      <form method="post" action="/branches/{{ branch.id }}/toggle"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="active" value="{{ '0' if branch.is_active else '1' }}"><button class="btn btn-secondary btn-small" type="submit">{{ 'Deactivate' if branch.is_active else 'Activate' }}</button></form>
+    </td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+<section class="card">
+  <div class="card-heading"><div><h2>Add branch</h2></div></div>
+  <form method="post" action="/branches/new" class="form-stack card-body">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="form-grid-2">
+      <label>Name<input name="name" required maxlength="120"></label>
+      <label>Code<input name="code" required maxlength="24" placeholder="PUNE-2"></label>
+      <label>GST state code<input name="state_code" value="27" maxlength="2" pattern="[0-9]{2}"></label>
+      <label>Phone<input name="phone" maxlength="30"></label>
+      <label>Address<input name="address" maxlength="300"></label>
+    </div>
+    <button class="btn btn-primary" type="submit">{{ ui.icon('plus') }}Create branch</button>
+  </form>
+</section>
+{% endblock %}

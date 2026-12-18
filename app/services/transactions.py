@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.extensions import db
 from app.services.errors import ConflictError, NotFoundError
+from app.services import tenancy
 
 _ACTIVE = "biznova_atomic_write"
 _WRITTEN = "biznova_uncommitted_write"
@@ -57,9 +58,15 @@ def atomic_write(function):
             # end it before issuing BEGIN, rather than nesting BEGIN in it.
             session.rollback()
             connection = session.connection()
-            if connection.dialect.name != "sqlite":
-                raise RuntimeError("Atomic writes require the configured SQLite database.")
-            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            dialect = connection.dialect.name
+            if dialect == "sqlite":
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+            elif dialect == "postgresql":
+                # Serialize write units per tenant inside PostgreSQL.
+                from sqlalchemy import text
+                connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": 7200000 + tenancy.current_tenant_id()})
+            else:
+                raise RuntimeError("Atomic writes require SQLite or PostgreSQL.")
             session.expire_all()
             session.info[_ACTIVE] = True
             return function(*args, **kwargs)

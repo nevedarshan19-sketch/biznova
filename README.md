@@ -1,16 +1,19 @@
-# BizNova
+# BizNova 2.0
 
-**Live demo:** https://biznova-k4te.onrender.com — fictional demo data, free Render plan (see [Render deployment](#render-deployment)).
+**Live demo (existing):** https://biznova-k4te.onrender.com — fictional demo data only.
 
-A local, single-owner small-business ledger: products, whole-unit inventory, sales, purchases, expenses, period reports and CSV exports. Flask, SQLAlchemy and SQLite provide the server; the UI is server-rendered.
+BizNova is a Flask + SQLAlchemy business ledger for Indian small businesses: multi-workspace tenancy with branches and role-based access, GST-ready catalog and invoicing, full/partial sales returns with credit notes, payment recording (manual UPI with UTR and an optional real Razorpay adapter), GST working papers, Tally-friendly exports, product images, and deterministic business insights.
 
-**Run the local instance locally.** Bind your own instance to `127.0.0.1`; do not expose it to the Internet, an untrusted tunnel or a LAN. The separate free Render demo linked above is public by design and contains fictional data only. BizNova is not a multi-tenant accounting system, tax engine, payment processor or audited financial product. Recorded cash flow is **sales revenue − purchase spending − expenses**, not profit.
+> **Scope and honesty notes**
+> - BizNova prepares GST working papers (GSTR-1 / GSTR-3B views and JSON/CSV exports). It **does not file returns** with GSTN and is not a substitute for a tax professional.
+> - Tally exports are generated in Tally's XML/ENVELOPE format plus XLSX/CSV. Validate the import against **your** TallyPrime release before relying on it.
+> - Online payments use real Razorpay HTTP APIs, checkout signature verification and webhook HMAC verification only when **you** configure valid Razorpay credentials. Without credentials, online payment initiation is disabled; manual UPI collection confirmed by staff with a bank UTR remains available. No payment is ever marked successful from browser-side data alone.
+> - AI insights are deterministic calculations over your recorded data (trends, top sellers, low stock, outstanding invoices, returns rate, GST estimate). No external AI provider is called.
+> - Product images are stored on local disk (`UPLOAD_DIR`). S3-compatible storage is **not implemented**; on Render attach a persistent disk (see the production blueprint).
 
-## Install and run
+## Quick start (local)
 
-Use Python 3.11 or newer (verified on 3.14.8) and a persistent local disk. Run these commands from the repository root. Do not overwrite an existing `.env` when upgrading.
-
-### macOS (Terminal)
+Requires Python 3.11+ (verified locally on 3.14.8).
 
 ```sh
 python3 -m venv .venv
@@ -20,7 +23,7 @@ cp .env.example .env
 python -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-Paste the generated value into `.env` as `SECRET_KEY`. Keep it private; do not commit it. Leave `DEMO_MODE=false`, `DATABASE_URL=` and `SESSION_COOKIE_SECURE=false` for a normal local HTTP installation. Then:
+Paste the generated value into `.env` as `SECRET_KEY`. Leave `DATABASE_URL=` blank for local SQLite (`instance/biznova.sqlite`), keep `BIZNOVA_ENV=development` and `SESSION_COOKIE_SECURE=false` for plain local HTTP. Then:
 
 ```sh
 python -m flask --app run db upgrade
@@ -28,122 +31,74 @@ python -m flask --app run create-owner
 python -m flask --app run run --host 127.0.0.1 --port 5001
 ```
 
-Open <http://127.0.0.1:5001>. The owner command prompts for a username, display name and a confirmed password of 12–128 characters containing uppercase, lowercase, a digit and a symbol. There are **no default credentials** and only one owner account is allowed.
+Open <http://127.0.0.1:5001>. `create-owner` creates an owner in the default workspace (no default credentials). Alternatively, visit `/auth/signup` to create a new workspace with its own owner, default branch and settings. Set `ALLOW_SIGNUP=false` in `.env` to disable public self-service signup.
 
-### Windows (PowerShell)
+Windows PowerShell equivalents:
 
 ```powershell
 py -3 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 Copy-Item .env.example .env
-python -c "import secrets; print(secrets.token_hex(32))"
-```
-
-Edit `.env` with your generated secret, using the same local settings above. If activation is restricted, do not weaken system policy: replace `python` in the commands with `.\.venv\Scripts\python.exe`.
-
-```powershell
 python -m flask --app run db upgrade
 python -m flask --app run create-owner
 python -m flask --app run run --host 127.0.0.1 --port 5001
 ```
 
-`python run.py` starts the same local application at `127.0.0.1:5001`. Port 5001 avoids macOS AirPlay's common use of port 5000. Never add `--debug` for normal use.
-
-### Local production WSGI server
-
-After installation and migrations, use Waitress instead of Flask's development server for regular local operation:
+For a local Waitress server:
 
 ```sh
 waitress-serve --host=127.0.0.1 --port=5001 run:app
 ```
 
-On Windows without activation, use `.\.venv\Scripts\waitress-serve.exe` with the same arguments. This is a production-capable **server**, not permission for public deployment. Keep `BIZNOVA_ENV=development` with `SESSION_COOKIE_SECURE=false` on plain loopback HTTP; debug remains off. The `production` configuration requires secure cookies and is unsuitable for plain HTTP login. A supported HTTPS deployment/security design is outside this project's scope.
+Never bind a real business database to a public address without HTTPS and the production checklist below.
 
-### Temporary public demo link (Cloudflare quick tunnel)
+## Feature overview
 
-For a live demo, serve with secure cookies and trust Cloudflare's client-IP header only from the local tunnel, then open a quick tunnel in a second terminal:
-
-```sh
-BIZNOVA_ENV=production SESSION_COOKIE_SECURE=true CLIENT_IP_HEADER=CF-Connecting-IP waitress-serve --host=127.0.0.1 --port=5001 --threads=8 run:app
-cloudflared tunnel --no-autoupdate --url http://127.0.0.1:5001
-```
-
-The printed `https://….trycloudflare.com` address works only while this computer is awake and both commands run; it changes on every restart. Anyone with the link reaches the sign-in page, so use fictional demo data only and stop the tunnel (Ctrl+C) after the demo.
-
-## Render deployment
-
-[`render.yaml`](render.yaml) defines one free Python web service that runs Waitress with production settings: secure cookies, generated `SECRET_KEY`, `PROXY_FIX_HOPS=1` so each visitor's real IP is used for login limiting and HTTPS is detected, and `DEMO_MODE=true`.
-
-To redeploy, push to `main` in the connected GitHub repository; the Blueprint syncs and rebuilds automatically. On first start the service copies the fictional snapshot `deploy/biznova_demo.sqlite` (12 products, 30 sales, 3 purchases, 5 expenses) into `instance/`.
-
-Free-plan behaviour to plan around:
-
-- There is no persistent disk. Every restart — including waking from the 15-minute idle sleep — restores that snapshot, so demo changes are temporary.
-- A cold first request can take 30–60 seconds while the instance wakes.
-- The in-process login limiter is per instance; this is a single-instance demo, not a production security design.
+| Area | What exists | Notes / limits |
+| --- | --- | --- |
+| Workspaces & branches | Public signup creates an isolated workspace, owner, default branch and settings. Owners can invite/add team members and manage branches. Every core record carries `tenant_id` (and `branch_id` where relevant); all queries are tenant-scoped. | The initial migration backfills legacy single-workspace data into tenant 1 / branch 1. |
+| Roles | `owner`, `manager`, `accountant`, `cashier`, `inventory_manager` with permission checks on sensitive routes (users, branch management, voids, refunds, exports, settings). | Enforced server-side in blueprints/services. |
+| Auth & security | Argon2id password hashing (legacy hashes upgrade on successful login), TOTP MFA with QR + single-use recovery codes, DB-backed login rate limiting, CSRF protection, security headers, safe `next` redirects, tenant-checked media delivery. | CSP still allows `'unsafe-inline'` styles/scripts for the existing theme bootstrap and inline handlers; see `docs/POSTGRES_BACKUP_SECURITY.md`. |
+| Catalog | Barcode, HSN/SAC, GST rate, tax-inclusive pricing, variants (own SKU/barcode/price/GST override), category search, archive/restore, product images. | Images: JPEG/PNG/WEBP up to 5 MB, Pillow re-encode to JPEG (strips metadata, capped dimensions), thumbnail, SHA-256, max 8 per product, tenant-checked URLs. Local disk storage only. |
+| Sales & purchases | Exact integer paise, discounts, GST split (CGST/SGST/IGST based on place of supply vs branch state), invoice numbering, whole-unit stock with ledger and optimistic checks, idempotent retries, void with compensating stock. | Branch stock is tracked through `inventory_balances` alongside tenant stock totals in `products.current_stock`. |
+| Sales returns | Full/partial quantity returns against a completed invoice, cumulative-proportion GST reversal, credit note numbering (`CN-FY-000001`), stock restoration, refund status tracking. | Returned quantity cannot exceed sold minus previously returned. |
+| Payments | Manual UPI collection (recorded with bank UTR and staff confirmation) and Razorpay adapter (order creation, optional UPI QR, checkout signature verify, webhook HMAC verify with idempotent event log, refunds). | Configure per workspace under `/payments/config` or globally via `RAZORPAY_*` env for tenant 1. Unconfigured = disabled. |
+| GST reports | `/gst`: GSTR-1 (B2B/B2C/HSN/credit notes/voided warnings), GSTR-3B (outward net of returns, eligible/ineligible ITC, head-wise set-off, closing ITC), notes register, JSON/CSV preparation exports. | Preparation only; no GSTN filing. |
+| Tally export | `/tally`: sales, purchases, receipts, payments, credit notes, journals, masters and GST summary; XML (Tally ENVELOPE/IMPORTDATA/TALLYMESSAGE), XLSX, CSV; ledger mappings; preview; SHA-256 duplicate detection; export history. | Validate import in your TallyPrime version. |
+| Insights | `/insights`: 30-day revenue trend vs prior period, top seller, low-stock list, outstanding invoices, returns rate, month-to-date GST estimate, pending payments. | Deterministic; no external AI calls. |
+| Reports & expenses | Existing period reports, dashboard (now with highlights), CSV exports with formula-injection protection, expenses create/edit/void. | Recorded cash flow = sales revenue − purchase spending − expenses; it is not profit. |
 
 ## Configuration
 
-| `.env` key | Meaning |
+Copy `.env.example` to `.env`. Important variables:
+
+| Key | Meaning |
 | --- | --- |
-| `SECRET_KEY` | Locally generated random session/CSRF secret. Missing/placeholder values are rejected outside the supplied testing configuration. |
-| `BIZNOVA_ENV` | `development`, `testing` or `production`. Use development for local HTTP; tests select testing explicitly. |
-| `DEMO_MODE` | `true` enables the guarded demo commands; otherwise `false`. |
-| `DATABASE_URL` | Blank selects the local `instance/biznova.sqlite`, or `instance/biznova_demo.sqlite` in demo mode. Prefer an absolute SQLite URI for custom locations. |
-| `SESSION_COOKIE_SECURE` | `false` only for loopback HTTP; secure cookies need HTTPS. Production configuration forces secure cookies. |
+| `SECRET_KEY` | Random session/CSRF secret. Missing or `replace-with…` values are rejected at startup. |
+| `BIZNOVA_ENV` | `development`, `testing` or `production`. Production forces secure cookies. |
+| `DEMO_MODE` | Enables guarded demo commands only (`seed-demo`, `reset-demo`) and selects the demo SQLite filename. Keep `false` for real data. |
+| `ALLOW_SIGNUP` | `true` shows the public workspace signup page; set `false` to disable new workspace creation. |
+| `DATABASE_URL` | Blank = local SQLite. PostgreSQL URLs are converted to the psycopg driver (`postgresql+psycopg://`). |
+| `SESSION_COOKIE_SECURE` | Must be `true` behind HTTPS; `false` is only for loopback HTTP development. |
+| `PROXY_FIX_HOPS` | Trusted reverse-proxy hop count for client IP/scheme (use `1` on Render). |
+| `CREDENTIAL_ENCRYPTION_KEY` | Fernet key used to encrypt Razorpay secrets, MFA secrets and recovery codes. Generate with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. If blank, a key is derived from `SECRET_KEY`; changing either makes stored secrets unreadable. |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Optional global Razorpay credentials used as fallback for tenant 1 when enabled. Per-workspace encrypted config under `/payments/config` takes precedence. |
+| `UPLOAD_DIR` | Local directory for product image files. Defaults to `instance/uploads`. |
 
-For an absolute database path, macOS uses `sqlite:////absolute/path/biznova.sqlite`; Windows uses `sqlite:///C:/absolute/path/biznova.sqlite`. Restart after changing configuration. Environment variables already set in your shell can override `.env`; check the actual target before maintenance.
+Existing `.env` files should be extended from `.env.example`; do not commit `.env` or `instance/`.
 
-## Fictional demo
-
-Use a **separate** database. In `.env` set `DEMO_MODE=true` and leave `DATABASE_URL=` (or explicitly select an absolute path whose canonical filename is exactly `biznova_demo.sqlite`). Stop the server before switching databases, then:
-
-```sh
-python -m flask --app run db upgrade
-python -m flask --app run create-owner
-python -m flask --app run seed-demo
-python -m flask --app run reconcile-stock
-```
-
-The demo is **Nova Corner — Fictional Demo**: 12 varied products, 30 sales spread across the last 30 business dates, three purchases, five expenses, low stock and an out-of-stock item. All names and transactions are fictional. Seeding creates no account, reads no fixed password and never runs at startup. Run `create-owner` separately only if the selected database has no owner.
-
-`seed-demo` refuses a populated business database. To deliberately erase **only the selected demo's business data**, preserving the owner and schema:
+## Testing
 
 ```sh
-python -m flask --app run reset-demo --confirm RESET-DEMO
-python -m flask --app run seed-demo
+.venv/bin/python -m pytest -q
 ```
 
-Both demo mode and the exact canonical demo filename are required. Reset uses transactional deletes in foreign-key order, not schema drops or file deletion. The filename guard is not a data classifier: never rename a real business database to the demo filename.
+The suite covers 168 tests (baseline 155 + BizNova 2.0 feature tests in `tests/test_biznova2_features.py`): tenancy isolation/IDOR, RBAC, signup/team/branches, GST math and reports, returns/credit notes, payment service/webhooks, Tally export formats/validation/duplicates, product image pipeline, MFA/TOTP, insights, CLI guards, concurrency and exports. Tests create disposable SQLite databases via fixtures and never touch your configured business database.
 
-## Back up and test
+Latest recorded local run (macOS, Python 3.14.8): **168 passed**. A PostgreSQL 16 smoke test (Docker) verified fresh `flask db upgrade`, `flask db check` ("No new upgrade operations detected."), legacy data backfill from the base revision, downgrade to base and re-upgrade, `create-owner`, login, and rendering of all major pages with a tax-inclusive sale.
 
-Create the destination directory first. The backup file itself must not exist:
-
-```sh
-mkdir backups
-python -m flask --app run backup backups/biznova-first-backup.sqlite
-python -m flask --app run reconcile-stock
-```
-
-Backup uses SQLite's online backup API, including committed data rather than an unsafe live file copy. Backups contain sensitive business data and password hashes. Keep them private and verify them; see [safe restore steps](docs/guide.md#backup-and-safe-restore).
-
-Run the test suite:
-
-```sh
-.venv/bin/python -m pytest
-```
-
-Windows:
-
-```powershell
-.\.venv\Scripts\python.exe -m pytest
-```
-
-Tests create disposable file-backed databases via `create_app('testing', test_config)` and `db.create_all()` in fixtures. They do not run against your configured business database. The concurrency tests use real separate SQLite thread connections, not in-memory substitutes. The latest full local pytest run (macOS, Python 3.14.8, SQLite 3.50.4) completed with **155 passed**. This is a recorded run, not a claim about public-deployment readiness or future results.
-
-### Browser acceptance check (optional)
+### Optional browser QA
 
 ```sh
 .venv/bin/python -m pip install -r requirements-browser.txt
@@ -151,16 +106,41 @@ Tests create disposable file-backed databases via `create_app('testing', test_co
 .venv/bin/python scripts/browser_qa.py
 ```
 
-The script starts its own temporary server and disposable database, drives headless Chromium through the main journey, and writes screenshots plus `browser-results.json` to `artifacts/` only when every step passes. The latest run passed all 15 steps: login, product, purchase, sale with discount, expense, dashboard totals, low stock, inventory segmented tabs, inline expense quick add, the billing line-item header, CSV export, both themes at 360/768/1440px without page overflow, mobile drawer and void dialogs (focus trap and Escape), server-unavailable and oversell failures that keep input and the retry key, and no JavaScript errors. Safari, Firefox, Windows and physical printing were not tested.
+The script starts a temporary server and writes screenshots/results to `artifacts/` only when all steps pass. It was written for the baseline UI; re-run it if you change frontend flows.
 
-## Operating limits
+## Maintenance commands
 
-- Quantities are whole units, not fractional weight/volume. Packaged items can use `pack`, `bottle` or other unit labels.
-- Money is exact integer paise. Enter plain decimal numbers with at most two decimal places; invalid precision is rejected, never rounded.
-- A discount is an absolute monetary amount, not a percentage. Top-product totals are before sale-level discounts.
-- Inventory reports are current snapshots even when financial reports select a past period. Voided transactions are excluded from active report totals and exports.
-- SQLite has one writer at a time. Keep the database on persistent local disk, never a network share, sync folder or ephemeral container filesystem. This is not designed for high write concurrency or multiple business locations.
-- Login rate limiting is in-process, resets on restart and is not shared across workers. Use one local server process; it is not distributed abuse protection.
-- Browser previews are not authoritative. The server validates prices, quantities, totals, stock and idempotency keys before committing.
+SQLite-only commands (they refuse PostgreSQL databases):
 
-See [the operator and technical guide](docs/guide.md) for schema, routes, lifecycle, recovery, limitations and a five-person demonstration plan.
+```sh
+mkdir backups
+python -m flask --app run backup backups/biznova-first-backup.sqlite
+python -m flask --app run reconcile-stock
+```
+
+Demo-only commands require `DEMO_MODE=true` and the canonical filename `biznova_demo.sqlite`:
+
+```sh
+python -m flask --app run seed-demo
+python -m flask --app run reset-demo --confirm RESET-DEMO
+```
+
+`create-owner` uses the same cross-dialect write lock as services and creates an owner in the default workspace (tenant 1). It refuses if tenant 1 already has an owner; use `/auth/signup` for additional workspaces.
+
+## Deployment
+
+- [`render.yaml`](render.yaml) now describes a production-style blueprint: Render PostgreSQL database, starter web service with persistent disk for images, `preDeployCommand: flask --app run db upgrade`, Waitress start command and `/healthz` health check.
+- **Before syncing/deploying:** follow the complete checklist in [`docs/DEPLOYMENT_RENDER.md`](docs/DEPLOYMENT_RENDER.md). A deployment/Blueprint sync should only be triggered after explicit approval.
+- The existing live URL `https://biznova-k4te.onrender.com` is not modified by local changes; no commit, push or deploy has been made.
+- PostgreSQL backup, restore and security notes are in [`docs/POSTGRES_BACKUP_SECURITY.md`](docs/POSTGRES_BACKUP_SECURITY.md).
+- The original single-owner operator guide remains in [`docs/guide.md`](docs/guide.md); where it differs from this README (multi-workspace roles, PostgreSQL, `/healthz`), this README and the deployment docs take precedence.
+
+## Known limitations
+
+- Product image storage is local disk only; for multi-instance or object storage you would need a shared disk or a future storage adapter.
+- TallyPrime import compatibility has not been tested against a live TallyPrime installation; treat exports as working papers until verified in your environment.
+- Razorpay live-mode testing requires your own merchant account and webhooks; no live payment has been executed in this environment.
+- CSP still permits inline styles and scripts, matching the existing templates and JS; tightening it further needs nonce/hash plumbing and template clean-up.
+- PostgreSQL advisory locks serialize write transactions per tenant (per database); SQLite uses `BEGIN IMMEDIATE`, so SQLite remains single-writer.
+- Quantities are whole units; money is exact integer paise.
+- `docs/guide.md`'s legacy SQLite restore steps apply to SQLite files; use PostgreSQL tooling for production databases.

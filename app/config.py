@@ -5,15 +5,32 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
+def _database_uri() -> str:
+    url = (os.environ.get("DATABASE_URL") or "").strip()
+    if not url:
+        demo = os.environ.get("DEMO_MODE", "false").lower() == "true"
+        return f"sqlite:///{BASE_DIR / 'instance' / ('biznova_demo.sqlite' if demo else 'biznova.sqlite')}"
+    if url.startswith("postgres://"):
+        url = "postgresql+psycopg://" + url[len("postgres://"):]
+    elif url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url[len("postgresql://"):]
+    return url
+
+
+def _engine_options(database_uri: str) -> dict:
+    if database_uri.startswith("sqlite:"):
+        return {"connect_args": {"timeout": 15, "check_same_thread": False}}
+    return {"pool_pre_ping": True, "pool_recycle": 300}
+
+
 class Config:
     SECRET_KEY = os.environ.get("SECRET_KEY", "")
     DEMO_MODE = os.environ.get("DEMO_MODE", "false").lower() == "true"
-    SQLALCHEMY_DATABASE_URI = os.environ.get("DATABASE_URL") or (
-        f"sqlite:///{BASE_DIR / 'instance' / ('biznova_demo.sqlite' if DEMO_MODE else 'biznova.sqlite')}"
-    )
+    ALLOW_SIGNUP = os.environ.get("ALLOW_SIGNUP", "true").lower() == "true"
+    SQLALCHEMY_DATABASE_URI = _database_uri()
     SQLALCHEMY_TRACK_MODIFICATIONS = False
-    SQLALCHEMY_ENGINE_OPTIONS = {"connect_args": {"timeout": 15, "check_same_thread": False}}
-    MAX_CONTENT_LENGTH = 1024 * 1024
+    SQLALCHEMY_ENGINE_OPTIONS = _engine_options(SQLALCHEMY_DATABASE_URI)
+    MAX_CONTENT_LENGTH = 8 * 1024 * 1024  # upload limit; ordinary forms enforce 1 MiB in create_app
     MAX_FORM_PARTS = 600
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
@@ -25,9 +42,25 @@ class Config:
     SQLITE_BUSY_TIMEOUT_MS = 15000
     LOGIN_MAX_ATTEMPTS = 5
     LOGIN_WINDOW_SECONDS = 600
+    RATE_LIMIT_BACKEND = os.environ.get("RATE_LIMIT_BACKEND", "db")
     CLIENT_IP_HEADER = os.environ.get("CLIENT_IP_HEADER", "")
-    # Set only when every request arrives through that many trusted reverse proxies (e.g. 1 on Render).
     PROXY_FIX_HOPS = int(os.environ.get("PROXY_FIX_HOPS", "0"))
+    CREDENTIAL_ENCRYPTION_KEY = os.environ.get("CREDENTIAL_ENCRYPTION_KEY", "")
+    # Payment provider (Razorpay-compatible) and object storage are configured per workspace;
+    # environment defaults below allow a single-tenant deployment to supply them globally.
+    RAZORPAY_KEY_ID = os.environ.get("RAZORPAY_KEY_ID", "")
+    RAZORPAY_KEY_SECRET = os.environ.get("RAZORPAY_KEY_SECRET", "")
+    RAZORPAY_WEBHOOK_SECRET = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "")
+    RAZORPAY_API_BASE = os.environ.get("RAZORPAY_API_BASE", "https://api.razorpay.com/v1")
+    UPLOAD_STORAGE = os.environ.get("UPLOAD_STORAGE", "local")
+    UPLOAD_DIR = os.environ.get("UPLOAD_DIR", str(BASE_DIR / "instance" / "uploads"))
+    S3_BUCKET = os.environ.get("S3_BUCKET", "")
+    S3_REGION = os.environ.get("S3_REGION", "")
+    S3_ENDPOINT_URL = os.environ.get("S3_ENDPOINT_URL", "")
+    S3_ACCESS_KEY_ID = os.environ.get("S3_ACCESS_KEY_ID", "")
+    S3_SECRET_ACCESS_KEY = os.environ.get("S3_SECRET_ACCESS_KEY", "")
+    AI_PROVIDER_URL = os.environ.get("AI_PROVIDER_URL", "")
+    AI_PROVIDER_API_KEY = os.environ.get("AI_PROVIDER_API_KEY", "")
     DEBUG = False
 
 
@@ -36,6 +69,7 @@ class TestingConfig(Config):
     SECRET_KEY = "test-secret-key-not-for-production"
     WTF_CSRF_ENABLED = False
     SQLALCHEMY_DATABASE_URI = "sqlite://"
+    SQLALCHEMY_ENGINE_OPTIONS = {}
     DEMO_MODE = False
     SESSION_COOKIE_SECURE = False
 

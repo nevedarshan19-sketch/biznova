@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from app.extensions import db
 from app.models import IdempotencyRecord
+from app.services import tenancy
 from app.services.errors import ConflictError, ValidationError
 
 
@@ -22,7 +23,10 @@ def payload_hash(payload: dict) -> str:
 
 def _find(key: str) -> IdempotencyRecord | None:
     return db.session.execute(
-        select(IdempotencyRecord).where(IdempotencyRecord.key == key)
+        select(IdempotencyRecord).where(
+            IdempotencyRecord.tenant_id == tenancy.current_tenant_id(),
+            IdempotencyRecord.key == key,
+        )
     ).scalar_one_or_none()
 
 
@@ -50,7 +54,9 @@ def reserve(key: str, scope: str, request_hash: str) -> tuple[IdempotencyRecord 
             raise ConflictError("A request with this key is still being processed. Please retry in a moment.")
         return existing, json.loads(existing.response_json)
 
-    record = IdempotencyRecord(key=key, scope=scope, request_hash=request_hash)
+    record = IdempotencyRecord(
+        tenant_id=tenancy.current_tenant_id(), key=key, scope=scope, request_hash=request_hash,
+    )
     db.session.add(record)
     # The caller holds BEGIN IMMEDIATE, so competing reservations cannot race.
     # Never roll back and resume here: that would release the operation's lock.

@@ -4,7 +4,7 @@ from sqlalchemy import update
 from app.extensions import db
 from app.models import Expense, utcnow
 from app.models.transactions import STATUS_ACTIVE, STATUS_VOIDED
-from app.services import audit
+from app.services import audit, tenancy
 from app.services.money import money_input
 from app.services.transactions import atomic_write, fresh_entity
 from app.services.errors import ConflictError, FormValidator, NotFoundError, ValidationError
@@ -31,7 +31,7 @@ def _validate(form: FormValidator):
 @atomic_write
 def create_expense(form, user_id: int | None) -> Expense:
     data = _validate(FormValidator(form))
-    expense = Expense(**data, created_by=user_id)
+    expense = Expense(**data, tenant_id=tenancy.current_tenant_id(), branch_id=tenancy.current_branch_id(), created_by=user_id)
     db.session.add(expense)
     db.session.flush()
     audit.log_event(
@@ -53,6 +53,8 @@ def create_expense(form, user_id: int | None) -> Expense:
 @atomic_write
 def update_expense(expense: Expense, form, user_id: int | None) -> Expense:
     expense = fresh_entity(expense, Expense)
+    if expense.tenant_id != tenancy.current_tenant_id():
+        raise NotFoundError("Expense not found.")
     if expense.status == STATUS_VOIDED:
         raise ConflictError("Voided expenses cannot be edited.")
     data = _validate(FormValidator(form))
@@ -83,7 +85,7 @@ def update_expense(expense: Expense, form, user_id: int | None) -> Expense:
 
 def get_expense_or_404(expense_id: int) -> Expense:
     expense = db.session.get(Expense, expense_id)
-    if expense is None:
+    if expense is None or expense.tenant_id != tenancy.current_tenant_id():
         raise NotFoundError("Expense not found.")
     return expense
 
@@ -105,7 +107,7 @@ def void_expense(expense_id: int, reason: str, user_id: int | None) -> Expense:
     try:
         result = db.session.execute(
             update(Expense)
-            .where(Expense.id == expense.id, Expense.status == STATUS_ACTIVE)
+            .where(Expense.id == expense.id, Expense.tenant_id == tenancy.current_tenant_id(), Expense.status == STATUS_ACTIVE)
             .values(status=STATUS_VOIDED, voided_at=utcnow(), void_reason=reason)
         )
         if result.rowcount != 1:

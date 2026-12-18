@@ -12,8 +12,10 @@ from sqlalchemy import delete, select, text
 
 from app.extensions import db
 from app.models import (
-    AuditEvent, BusinessSettings, Category, Expense, IdempotencyRecord, Product,
-    Purchase, PurchaseItem, Sale, SaleItem, StockMovement, User,
+    AuditEvent, BusinessSettings, Category, Expense, IdempotencyRecord,
+    InventoryBalance, Payment, PaymentWebhookEvent, Product, ProductImage,
+    ProductVariant, Purchase, PurchaseItem, Refund, Sale, SaleItem, SalesReturn,
+    SalesReturnItem, StockMovement, TallyExport, TallyLedgerMapping, User,
 )
 from app.services import expenses, products, purchases, sales
 from app.services.clock import business_today
@@ -148,19 +150,25 @@ def register_cli(app):
             raise click.ClickException(
                 "Password must be 12–128 characters with uppercase, lowercase, a digit and a symbol."
             )
-        try:
-            # Serialize the check and insert, including concurrent CLI invocations.
-            db.session.execute(text("BEGIN IMMEDIATE"))
-            if db.session.scalar(select(User.id).limit(1)) is not None:
-                raise click.ClickException("An owner already exists. Only one owner account is supported.")
-            owner = User(username=username, display_name=display_name)
-            owner.set_password(password)
+        owner = User(username=username, display_name=display_name, role="owner")
+        owner.set_password(password)
+
+        # Serialize the check and insert across SQLite and PostgreSQL, including
+        # concurrent CLI invocations, using the same write boundary as services.
+        from app.services.transactions import atomic_write
+
+        @atomic_write
+        def _persist():
+            if db.session.scalar(select(User.id).where(User.tenant_id == 1).limit(1)) is not None:
+                raise click.ClickException(
+                    "An owner already exists in the default workspace. "
+                    "Use signup for an additional workspace."
+                )
             db.session.add(owner)
             db.session.commit()
-        except Exception:
-            db.session.rollback()
-            raise
-        click.echo(f"Owner '{username}' created. No additional accounts can be created.")
+
+        _persist()
+        click.echo(f"Owner '{username}' created in the default workspace.")
 
     @app.cli.command("seed-demo")
     def seed_demo():
@@ -189,8 +197,11 @@ def register_cli(app):
         try:
             db.session.execute(text("BEGIN IMMEDIATE"))
             for model in (
-                AuditEvent, IdempotencyRecord, StockMovement, SaleItem, PurchaseItem,
-                Sale, Purchase, Expense, Product, Category, BusinessSettings,
+                Refund, Payment, PaymentWebhookEvent, SalesReturnItem, SalesReturn,
+                TallyExport, TallyLedgerMapping, InventoryBalance, StockMovement,
+                SaleItem, PurchaseItem, Sale, Purchase, Expense, ProductVariant,
+                ProductImage, Product, Category, IdempotencyRecord, AuditEvent,
+                BusinessSettings,
             ):
                 db.session.execute(delete(model))
             db.session.commit()
@@ -228,6 +239,11 @@ def register_cli(app):
     @app.cli.command("reconcile-stock")
     def reconcile_stock():
         """Read-only check of ledger sums, every running balance and stock totals."""
+        if db.engine.url.get_backend_name() != "sqlite":
+            raise click.ClickException(
+                "reconcile-stock is a SQLite-only maintenance command; "
+                "see docs/POSTGRES_BACKUP_SECURITY.md for PostgreSQL checks."
+            )
         problems = []
         checked = 0
         # Explicit BEGIN gives both SELECTs a consistent SQLite read snapshot.

@@ -1,0 +1,18 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui with context %}
+{% block title %}Payment settings{% endblock %}
+{% block content %}
+<a class="back-link" href="/payments">{{ ui.icon('back') }}Payments</a>
+<div class="page-heading"><div><p class="eyebrow">PAYMENTS / CONFIGURATION</p><h1>Payment provider<span class="accent-dot">.</span></h1><p class="page-description">Connect Razorpay for verified UPI/card payments or collect UPI manually. Secrets are encrypted at rest and never shown again.</p></div></div>
+{{ ui.error_summary() }}
+<div class="two-col">
+<section class="card form-card"><div class="section-title"><span class="icon-tile">{{ ui.icon('shield') }}</span><div><h2>Provider configuration</h2><p class="muted">Only the workspace owner can change these settings.</p></div></div>
+<form method="post" action="/payments/config" class="form-stack">{{ ui.csrf() }}
+<div class="field"><label for="provider">Provider</label><select id="provider" name="provider"><option value="razorpay" {% if form.get('provider','razorpay') == 'razorpay' %}selected{% endif %}>Razorpay (live API + signed webhooks)</option><option value="manual" {% if form.get('provider') == 'manual' %}selected{% endif %}>Manual UPI collection (staff-confirmed)</option></select>{{ ui.error('provider') }}</div>
+<div class="form-grid-2">{{ ui.input('key_id', 'Razorpay Key ID', maxlength=80, value=form.get('key_id',''), placeholder='rzp_live_… or rzp_test_…', hint='Leave blank to keep the current key ID.', autocomplete='off') }}{{ ui.input('key_secret', 'Razorpay Key Secret', type='password', value='', maxlength=200, hint=('A secret is stored (encrypted). Leave blank to keep it.' if has_key_secret else 'Required to enable Razorpay.'), autocomplete='new-password') }}{{ ui.input('webhook_secret', 'Webhook Secret', type='password', value='', maxlength=200, hint=('A webhook secret is stored (encrypted).' if has_webhook_secret else 'Set the same secret in your Razorpay webhook settings.'), autocomplete='new-password') }}{{ ui.input('upi_vpa', 'UPI ID (VPA)', maxlength=120, value=form.get('upi_vpa',''), placeholder='business@bank', hint='Used for manual UPI QR/links.') }}{{ ui.input('payee_name', 'Payee name on UPI request', maxlength=120, value=form.get('payee_name',''), placeholder='Your business name') }}</div>
+<div class="field"><label><input type="checkbox" name="is_enabled" value="1" {% if form.get('is_enabled') in ['1', 1, true, 'on'] %}checked{% endif %}> Enable this provider for new payments</label></div>
+<div class="form-actions"><button class="btn btn-primary" type="submit">Save payment settings</button></div>
+</form></section>
+<aside class="form-aside"><div class="aside-callout">{{ ui.icon('info') }}<h2>How verification works</h2><p><strong>Razorpay:</strong> payment status is confirmed server-side through the API or a webhook whose <span class="mono">X-Razorpay-Signature</span> HMAC-SHA256 is verified against the raw request body. Browser callbacks alone never mark an invoice paid.</p><p><strong>Manual UPI:</strong> BizNova creates a UPI intent and staff confirm receipt with the bank UTR, recorded in the audit trail as a manual confirmation.</p><hr><h3>Webhook URL</h3><p class="mono preserve-lines">{{ webhook_url }}</p><p>Subscribe to <span class="mono">payment.captured</span>, <span class="mono">payment.failed</span>, <span class="mono">refund.processed</span> and <span class="mono">refund.failed</span>.</p>{% if env_configured %}<p class="hint">Environment-level Razorpay keys are also configured for this deployment and act as a fallback for the default workspace.</p>{% endif %}</div></aside>
+</div>
+{% endblock %}

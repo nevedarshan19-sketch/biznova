@@ -2,6 +2,7 @@ import json
 
 from app.extensions import db
 from app.models import AuditEvent
+from app.services import tenancy
 
 
 def log_event(
@@ -13,13 +14,23 @@ def log_event(
     details: dict | None = None,
     user_id: int | None = None,
 ) -> AuditEvent:
+    ip_address = None
+    try:
+        from flask import has_request_context, request
+        if has_request_context():
+            ip_address = (request.remote_addr or "")[:64] or None
+    except Exception:
+        pass
     event = AuditEvent(
+        tenant_id=tenancy.current_tenant_id(),
+        branch_id=tenancy.current_branch_id(),
         event_type=event_type,
         entity_type=entity_type,
         entity_id=entity_id,
         summary=summary[:300],
         details_json=json.dumps(details, default=str) if details else None,
         user_id=user_id,
+        ip_address=ip_address,
     )
     db.session.add(event)
     return event

@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui with context %}
+{% block title %}New return{% endblock %}
+{% block content %}
+<a class="back-link" href="/sales/{{ sale.id }}">{{ ui.icon('back') }}Back to sale</a>
+<div class="page-heading"><div><p class="eyebrow">SALES RETURN / {{ sale.invoice_no or sale.reference }}</p><h1>Record a return<span class="accent-dot">.</span></h1><p class="page-description">Choose the returned quantities. Stock is restored and GST is reversed proportionally using exact paise math.</p></div></div>
+{{ ui.error_summary() }}
+<form method="post" action="/returns/sales/{{ sale.id }}/new" data-async>{{ ui.csrf() }}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+<section class="card"><div class="card-heading"><div><h2>Items sold on {{ sale.business_date }}</h2><p class="muted">A full return reverses the exact tax recorded on the original invoice.</p></div></div>
+<div class="table-scroll"><table class="data-table"><thead><tr><th>Item</th><th class="numeric">Sold</th><th class="numeric">Already returned</th><th class="numeric">Returnable</th><th class="numeric">Return quantity</th></tr></thead><tbody>{% for line in lines %}{% set item = line.item %}<tr><td><strong>{{ item.product_name }}</strong><small class="cell-meta mono">{{ item.sku }} · {{ item.gst_rate_bps / 100 }}% GST</small></td><td class="numeric">{{ item.quantity }}</td><td class="numeric">{{ line.returned }}</td><td class="numeric">{{ line.remaining }}</td><td class="numeric">{% if line.remaining > 0 %}<input type="number" name="qty_{{ item.id }}" min="0" max="{{ line.remaining }}" step="1" inputmode="numeric" value="{{ form.get('qty_' ~ item.id, '') }}" aria-label="Return quantity for {{ item.product_name }}" class="qty-input">{% else %}<span class="muted">Returned</span>{% endif %}</td></tr>{% endfor %}</tbody></table></div></section>
+<section class="card form-card"><div class="form-grid-2">{{ ui.input('business_date', 'Return date', type='date', required=true, value=form.get('business_date', '')) }}</div>{{ ui.textarea('reason', 'Reason for return', required=true, maxlength=300, minlength=3, value=form.get('reason',''), hint='e.g. damaged goods, customer changed mind, wrong item.') }}<div class="form-actions"><a class="btn btn-secondary" href="/sales/{{ sale.id }}">Cancel</a><button class="btn btn-primary" type="submit" data-loading-label="Recording return…">Record return &amp; issue credit note</button></div></section></form>
+{% endblock %}

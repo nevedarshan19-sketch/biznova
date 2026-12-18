@@ -1,0 +1,8 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui with context %}
+{% block title %}Returns{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">AFTER-SALES</p><h1>Sales returns &amp; credit notes<span class="accent-dot">.</span></h1><p class="page-description">Full or partial returns restore stock, adjust GST and create credit notes for refunds.</p></div></div>
+<section class="card"><div class="card-heading"><div><h2>Returns</h2><p class="muted">Credit notes reduce outward GST supplies.</p></div></div>
+{% if returns %}<div class="table-scroll"><table class="data-table"><thead><tr><th>Credit note</th><th>Date</th><th>Original sale</th><th>Reason</th><th class="numeric">Taxable</th><th class="numeric">GST</th><th class="numeric">Total</th><th>Refund</th></tr></thead><tbody>{% for row in returns %}<tr><td><a href="/returns/{{ row.id }}"><strong class="mono">{{ row.credit_note_no }}</strong></a></td><td>{{ row.business_date }}</td><td><a href="/sales/{{ row.sale_id }}">Sale #{{ row.sale_id }}</a></td><td>{{ row.reason }}</td><td class="numeric">{{ row.taxable_paise|money }}</td><td class="numeric">{{ (row.cgst_paise + row.sgst_paise + row.igst_paise)|money }}</td><td class="numeric amount">{{ row.total_paise|money }}</td><td><span class="badge {{ 'badge-success' if row.refund_status == 'refunded' else 'badge-warning' if row.refund_status == 'partial' else 'badge-neutral' }}">{{ row.refund_status }}</span> <small class="muted">{{ row.amount_refunded_paise|money }} / {{ row.total_paise|money }}</small></td></tr>{% endfor %}</tbody></table></div>{% else %}{{ ui.empty('No sales returns yet', 'Open any completed sale to record a full or partial return.', '/sales', 'View sales') }}{% endif %}</section>
+{% endblock %}

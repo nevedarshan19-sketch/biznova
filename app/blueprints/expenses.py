@@ -4,7 +4,8 @@ from app.blueprints.common import attempt, page_number, period_from_request, sea
 from app.extensions import db
 from app.models import AuditEvent, Expense
 from app.security import login_required
-from app.services import expenses
+from app.services import expenses, tenancy
+from app.services.permissions import permission_required
 from app.services.clock import business_today
 from app.services.money import money_input
 from app.services.reports import expense_summary
@@ -13,10 +14,13 @@ bp = Blueprint("expenses", __name__, url_prefix="/expenses")
 
 
 @bp.get("")
-@login_required
+@permission_required("expenses.view")
 def index():
     period = period_from_request()
-    stmt = select(Expense).where(Expense.business_date >= period.start, Expense.business_date <= period.end)
+    stmt = select(Expense).where(
+        Expense.tenant_id == tenancy.current_tenant_id(),
+        Expense.business_date >= period.start, Expense.business_date <= period.end,
+    )
     if search_term():
         stmt = stmt.where(or_(Expense.description.contains(search_term(), autoescape=True), Expense.category.contains(search_term(), autoescape=True)))
     if request.args.get("category"):
@@ -30,7 +34,7 @@ def index():
         "expenses/list.html",
         pagination=pagination,
         period=period,
-        categories=db.session.scalars(select(Expense.category).distinct().order_by(Expense.category)).all(),
+        categories=db.session.scalars(select(Expense.category).where(Expense.tenant_id == tenancy.current_tenant_id()).distinct().order_by(Expense.category)).all(),
         month=expense_summary(month_start, today),
         month_start=month_start,
         today=today,
@@ -55,30 +59,30 @@ def expense_form(expense=None):
 
 
 @bp.route("/new", methods=["GET", "POST"])
-@login_required
+@permission_required("expenses.manage")
 def create():
     return expense_form()
 
 
 @bp.route("/<int(min=1,max=2147483647):expense_id>/edit", methods=["GET", "POST"])
-@login_required
+@permission_required("expenses.manage")
 def edit(expense_id):
     return expense_form(expenses.get_expense_or_404(expense_id))
 
 
 def show_detail(expense, errors=None, status=200):
-    events = db.session.scalars(select(AuditEvent).where(AuditEvent.entity_type == "expense", AuditEvent.entity_id == expense.id).order_by(AuditEvent.id.desc())).all()
+    events = db.session.scalars(select(AuditEvent).where(AuditEvent.tenant_id == tenancy.current_tenant_id(), AuditEvent.entity_type == "expense", AuditEvent.entity_id == expense.id).order_by(AuditEvent.id.desc())).all()
     return render_template("expenses/detail.html", expense=expense, audit_events=events, errors=errors or {}, form=request.form if request.method == "POST" else {}), status
 
 
 @bp.get("/<int(min=1,max=2147483647):expense_id>")
-@login_required
+@permission_required("expenses.view")
 def detail(expense_id):
     return show_detail(expenses.get_expense_or_404(expense_id))
 
 
 @bp.post("/<int(min=1,max=2147483647):expense_id>/void")
-@login_required
+@permission_required("expenses.manage")
 def void(expense_id):
     expense = expenses.get_expense_or_404(expense_id)
     _, errors, status = attempt(lambda: expenses.void_expense(expense_id, request.form.get("reason", ""), g.user.id))

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from flask import Flask, g, render_template, request
 from flask_wtf.csrf import CSRFError
-from sqlalchemy import event
+from sqlalchemy import event, select
 from sqlalchemy.exc import OperationalError
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -22,24 +22,33 @@ def create_app(config_name=None, test_config=None):
         app.config.update(test_config)
     if not app.config["SECRET_KEY"] or app.config["SECRET_KEY"].startswith("replace-with"):
         raise RuntimeError("Generate and set SECRET_KEY in .env before starting BizNova. See README.md.")
-    if not app.config["SQLALCHEMY_DATABASE_URI"].startswith("sqlite:"):
-        raise RuntimeError("This version supports SQLite databases only.")
-    Path(app.instance_path).mkdir(parents=True, exist_ok=True)
+    uri = app.config["SQLALCHEMY_DATABASE_URI"]
+    if not (uri.startswith("sqlite:") or uri.startswith("postgresql")):
+        raise RuntimeError("BizNova supports SQLite (local) and PostgreSQL (production) databases only.")
+    if uri.startswith("sqlite:"):
+        Path(app.instance_path).mkdir(parents=True, exist_ok=True)
+        app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
+            "connect_args": {"timeout": 15, "check_same_thread": False}
+        }
+    else:
+        app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True, "pool_recycle": 300}
     if app.config["PROXY_FIX_HOPS"]:
         hops = app.config["PROXY_FIX_HOPS"]
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=hops, x_proto=hops)
     db.init_app(app)
-    migrate.init_app(app, db, render_as_batch=True)
+    migrate.init_app(app, db, render_as_batch=uri.startswith("sqlite:"))
     csrf.init_app(app)
 
     with app.app_context():
-        @event.listens_for(db.engine, "connect")
-        def configure_sqlite(connection, _):
-            if isinstance(connection, sqlite3.Connection):
-                cursor = connection.cursor()
-                cursor.execute("PRAGMA foreign_keys=ON")
-                cursor.execute(f"PRAGMA busy_timeout={int(app.config['SQLITE_BUSY_TIMEOUT_MS'])}")
-                cursor.close()
+        if uri.startswith("sqlite:"):
+            @event.listens_for(db.engine, "connect")
+            def configure_sqlite(connection, _):
+                if isinstance(connection, sqlite3.Connection):
+                    cursor = connection.cursor()
+                    cursor.execute("PRAGMA foreign_keys=ON")
+                    cursor.execute(f"PRAGMA busy_timeout={int(app.config['SQLITE_BUSY_TIMEOUT_MS'])}")
+                    cursor.close()
+
 
     from app.models import BusinessSettings
     from app.security import load_user
@@ -47,6 +56,10 @@ def create_app(config_name=None, test_config=None):
     from app.services.errors import ServiceError
     from app.services.money import format_money, money_input
     from app.services.reports import PERIOD_OPTIONS
+    from app.services import tenancy, gst
+    from app.services.permissions import has_permission
+    from app.models import ROLE_LABELS
+    from app.models import Branch
     from app.blueprints.auth import bp as auth_bp
     from app.blueprints.dashboard import bp as dashboard_bp
     from app.blueprints.products import bp as products_bp
@@ -54,28 +67,74 @@ def create_app(config_name=None, test_config=None):
     from app.blueprints.expenses import bp as expenses_bp
     from app.blueprints.reports import bp as reports_bp
     from app.blueprints.settings import bp as settings_bp
-    for bp in (auth_bp, dashboard_bp, products_bp, sales_bp, purchases_bp, expenses_bp, reports_bp, settings_bp):
+    from app.blueprints.workspace import bp as workspace_bp
+    from app.blueprints.payments import bp as payments_bp, webhooks_bp
+    from app.blueprints.returns import bp as returns_bp
+    from app.blueprints.gst import bp as gst_bp
+    from app.blueprints.tally import bp as tally_bp
+    from app.blueprints.insights import bp as insights_bp
+    for bp in (auth_bp, dashboard_bp, products_bp, sales_bp, purchases_bp, expenses_bp,
+               reports_bp, settings_bp, workspace_bp, payments_bp, webhooks_bp,
+               returns_bp, gst_bp, tally_bp, insights_bp):
         app.register_blueprint(bp)
 
     @app.before_request
     def prepare_request():
+        from uuid import uuid4
         g.started = time.monotonic()
+        g.request_id = uuid4().hex[:12]
+        if request.endpoint not in ("static", "products.upload_image") and request.content_length and request.content_length > 1024 * 1024:
+            from werkzeug.exceptions import RequestEntityTooLarge
+            raise RequestEntityTooLarge()
         if request.endpoint == "static":
             return
         load_user()
         g.business = BusinessSettings.get()
+        g.branch = None
+        if getattr(g, "user", None):
+            g.branch = db.session.get(Branch, tenancy.current_branch_id())
+            if g.branch is None or g.branch.tenant_id != g.user.tenant_id:
+                g.branch = tenancy.default_branch(g.user.tenant_id)
 
     @app.context_processor
     def common_context():
         business = getattr(g, "business", None) or BusinessSettings(
-            business_name="BizNova", currency="INR", timezone="Asia/Kolkata", theme="system"
+            business_name="BizNova", currency="INR", timezone="Asia/Kolkata", theme="light",
+            state_code="27", invoice_prefix="INV",
         )
+        user = getattr(g, "user", None)
+        branches = []
+        if user:
+            branches = db.session.scalars(
+                select(Branch).where(Branch.tenant_id == user.tenant_id, Branch.is_active.is_(True))
+                .order_by(Branch.is_default.desc(), Branch.name)
+            ).all()
         return {
-            "business": business, "current_user": getattr(g, "user", None),
+            "business": business, "current_user": user,
+            "current_branch": getattr(g, "branch", None),
+            "branches": branches, "role_labels": ROLE_LABELS,
+            "can": lambda permission: has_permission(permission, user),
             "today": business_today(business.timezone), "demo_mode": app.config["DEMO_MODE"],
             "errors": {}, "form": {},
-            "period_options": PERIOD_OPTIONS,
+            "period_options": PERIOD_OPTIONS, "gst_state_codes": gst.STATE_CODES,
         }
+
+
+    @app.get("/healthz")
+    def healthz():
+        from flask import jsonify
+        from sqlalchemy import text as sql_text
+        try:
+            db.session.execute(sql_text("SELECT 1"))
+            return jsonify({"status": "ok", "database": "ok"}), 200
+        except Exception:
+            db.session.rollback()
+            app.logger.error(json.dumps({"event": "health_failed"}))
+            return jsonify({"status": "degraded", "database": "unavailable"}), 503
+
+    @app.get("/readyz")
+    def readyz():
+        return healthz()
 
     @app.template_filter("money")
     def money(value):
@@ -125,13 +184,20 @@ def create_app(config_name=None, test_config=None):
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+            "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
         )
         if request.is_secure:
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
         if request.endpoint != "static":
             response.headers["Cache-Control"] = "no-store"
-        app.logger.info(json.dumps({"event": "request", "method": request.method, "path": request.path, "status": response.status_code}))
+        from uuid import uuid4
+        duration_ms = round((time.monotonic() - getattr(g, "started", time.monotonic())) * 1000, 2)
+        response.headers["X-Request-Id"] = getattr(g, "request_id", None) or uuid4().hex[:12]
+        app.logger.info(json.dumps({
+            "event": "request", "request_id": response.headers["X-Request-Id"],
+            "method": request.method, "path": request.path,
+            "status": response.status_code, "duration_ms": duration_ms,
+        }))
         return response
 
     from app.cli import register_cli

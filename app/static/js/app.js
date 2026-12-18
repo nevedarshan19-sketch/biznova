@@ -11,8 +11,8 @@
   function readTheme() {
     try {
       const saved = localStorage.getItem(THEME_KEY);
-      return themes.includes(saved) ? saved : 'dark';
-    } catch (_) { return root.dataset.themePreference || 'dark'; }
+      return themes.includes(saved) ? saved : 'light';
+    } catch (_) { return root.dataset.themePreference || 'light'; }
   }
   function applyTheme(preference, persist = false) {
     if (!themes.includes(preference)) preference = 'system';

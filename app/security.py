@@ -2,14 +2,16 @@ import hashlib
 import hmac
 import time
 from collections import OrderedDict
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import wraps
 from threading import Lock
 from urllib.parse import unquote, urlsplit
 
-from flask import current_app, g, redirect, request, session, url_for
+from flask import current_app, g, has_app_context, redirect, request, session, url_for
+from sqlalchemy import delete, func, select, text
 from app.extensions import db
-from app.models import User, utcnow
+from app.models import LoginAttempt, User, utcnow
+from app.services.tenancy import set_context
 
 _attempts = OrderedDict()
 _attempt_lock = Lock()
@@ -40,30 +42,66 @@ def _rate_key():
     return request.remote_addr or "unknown"
 
 
-def reserve_login_attempt(key=None):
-    key = key or _rate_key()
+def _memory_reserve(key, window, limit):
     now = time.monotonic()
+    recent = [stamp for stamp in _attempts.get(key, []) if now - stamp < window]
+    _attempts[key] = recent
+    _attempts.move_to_end(key)
+    while len(_attempts) > 10000:
+        _attempts.popitem(last=False)
+    if len(recent) >= limit:
+        return False
+    recent.append(now)
+    return True
+
+
+def reserve_login_attempt(key=None):
+    """Sliding-window limiter shared through SQL when available."""
+    key = (key or _rate_key())[:160]
+    window = int(current_app.config["LOGIN_WINDOW_SECONDS"])
+    limit = int(current_app.config["LOGIN_MAX_ATTEMPTS"])
     with _attempt_lock:
-        recent = [stamp for stamp in _attempts.get(key, [])
-                  if now - stamp < current_app.config["LOGIN_WINDOW_SECONDS"]]
-        _attempts[key] = recent
-        _attempts.move_to_end(key)
-        while len(_attempts) > 10000:
-            _attempts.popitem(last=False)
-        if len(recent) >= current_app.config["LOGIN_MAX_ATTEMPTS"]:
-            return False
-        recent.append(now)
-        return True
+        if has_app_context() and current_app.config.get("RATE_LIMIT_BACKEND", "db") == "db":
+            try:
+                now = utcnow()
+                cutoff = now - timedelta(seconds=window)
+                if db.session.get_bind().dialect.name == "postgresql":
+                    lock_id = int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "big", signed=True)
+                    db.session.execute(text("SELECT pg_advisory_xact_lock(:lock_id)"), {"lock_id": lock_id})
+                db.session.execute(delete(LoginAttempt).where(LoginAttempt.attempted_at < cutoff))
+                count = db.session.scalar(select(func.count(LoginAttempt.id)).where(LoginAttempt.bucket_key == key))
+                if (count or 0) >= limit:
+                    db.session.commit()
+                    return False
+                db.session.add(LoginAttempt(bucket_key=key, attempted_at=now))
+                db.session.commit()
+                return True
+            except Exception:
+                db.session.rollback()
+        return _memory_reserve(key, window, limit)
 
 
 def clear_login_failures(key=None):
+    key = (key or _rate_key())[:160]
     with _attempt_lock:
-        _attempts.pop(key or _rate_key(), None)
+        _attempts.pop(key, None)
+        if has_app_context():
+            try:
+                db.session.execute(delete(LoginAttempt).where(LoginAttempt.bucket_key == key))
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
 
 
 def reset_rate_limits():
     with _attempt_lock:
         _attempts.clear()
+        if has_app_context():
+            try:
+                db.session.execute(delete(LoginAttempt))
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
 
 
 def session_expired():
@@ -99,12 +137,18 @@ def start_session(user):
 
 def load_user():
     g.user = None
+    set_context(1, 1)
     if session_expired():
         session.clear()
     if session.get("user_id"):
         g.user = db.session.get(User, session["user_id"])
-        if not g.user or not hmac.compare_digest(session.get("credential_stamp", ""), credential_stamp(g.user)):
+        if (
+            not g.user
+            or not g.user.is_active
+            or not hmac.compare_digest(session.get("credential_stamp", ""), credential_stamp(g.user))
+        ):
             session.clear()
             g.user = None
         else:
+            set_context(g.user.tenant_id, session.get("branch_id") or g.user.branch_id or 1)
             session["last_seen"] = utcnow().isoformat()

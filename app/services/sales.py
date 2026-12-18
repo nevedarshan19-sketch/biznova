@@ -1,26 +1,25 @@
-"""Sales: creation, listing helpers and controlled voiding."""
+"""GST-aware sales: creation, listing helpers and controlled voiding."""
 import re
 from uuid import uuid4
 
 from sqlalchemy import update
 
 from app.extensions import db
-from app.models import Product, Sale, SaleItem, utcnow
-from app.models.transactions import STATUS_COMPLETED, STATUS_VOIDED
-from app.services import audit, idempotency, inventory
+from app.models import BusinessSettings, Product, Sale, SaleItem, utcnow
+from app.models.transactions import (
+    PAYMENT_PAID, PAYMENT_PARTIAL, PAYMENT_UNPAID, STATUS_COMPLETED, STATUS_VOIDED,
+)
+from app.services import audit, gst, idempotency, inventory, tenancy
 from app.services.transactions import atomic_write
 from app.services.errors import (
-    ConflictError,
-    FormValidator,
-    NotFoundError,
-    ValidationError,
+    ConflictError, FormValidator, NotFoundError, ValidationError,
 )
 from app.services.money import (
     MAX_TOTAL_PAISE, MAX_TRANSACTION_LINES, MAX_UNIT_PRICE_PAISE,
     MoneyError, money_input, parse_paise, parse_product_id, parse_quantity,
 )
 
-_ITEM_KEY_RE = re.compile(r"items\[([0-9]+)\]\[(product_id|quantity|price)\]")
+_ITEM_KEY_RE = re.compile(r"items\[([0-9]+)\]\[(product_id|variant_id|quantity|price)\]")
 SCOPE = "sale.create"
 
 
@@ -54,12 +53,16 @@ def _new_reference(business_date) -> str:
 def _payload_hash(raw, rows: dict[int, dict[str, str]]) -> str:
     canonical = {
         "customer_name": str(raw.get("customer_name", "") or "").strip(),
+        "customer_gstin": str(raw.get("customer_gstin", "") or "").strip().upper(),
+        "place_of_supply": str(raw.get("place_of_supply", "") or "").strip(),
         "business_date": str(raw.get("business_date", "") or "").strip(),
         "notes": str(raw.get("notes", "") or "").strip(),
         "discount": str(raw.get("discount", "") or ""),
+        "amount_paid": str(raw.get("amount_paid", "") or ""),
         "items": [
             {
                 "product_id": str(row.get("product_id", "") or "").strip(),
+                "variant_id": str(row.get("variant_id", "") or "").strip(),
                 "quantity": str(row.get("quantity", "") or "").strip(),
                 "price": "" if row.get("price") is None else str(row["price"]),
             }
@@ -69,29 +72,52 @@ def _payload_hash(raw, rows: dict[int, dict[str, str]]) -> str:
     return idempotency.payload_hash(canonical)
 
 
+def _invoice_number(sale: Sale, business_date) -> str:
+    settings = BusinessSettings.get(sale.tenant_id)
+    prefix = re.sub(r"[^A-Za-z0-9-]", "", settings.invoice_prefix or "INV")[:8] or "INV"
+    year = business_date.year if business_date.month >= 4 else business_date.year - 1
+    fy = f"{str(year)[-2:]}{str(year + 1)[-2:]}"
+    return f"{prefix}-{fy}-{sale.id:06d}"
+
+
+def _payment_state(total: int, paid: int) -> str:
+    if paid <= 0:
+        return PAYMENT_UNPAID
+    if paid < total:
+        return PAYMENT_PARTIAL
+    return PAYMENT_PAID
+
+
 @atomic_write
 def create_sale(raw, user_id: int | None, idempotency_key: str):
-    """Create a sale atomically. Returns (sale, created)."""
+    """Create a GST sale atomically. Returns (sale, created)."""
+    tenant_id = tenancy.current_tenant_id()
+    branch_id = tenancy.current_branch_id()
     rows = collect_items(raw)
     request_hash = _payload_hash(raw, rows)
     record, replay = idempotency.reserve(idempotency_key, SCOPE, request_hash)
     if replay is not None:
-        sale = db.session.get(Sale, replay["sale_id"])
-        if sale is None:
-            raise ConflictError("The original sale for this request no longer exists.")
-        db.session.commit()  # Release the write reservation on replay too.
+        sale = get_sale_or_404(replay["sale_id"])
+        db.session.commit()
         return sale, False
 
     try:
         validator = FormValidator(raw)
         customer_name = validator.text("customer_name", "Customer name", required=False, max_len=120)
+        customer_gstin = validator.text("customer_gstin", "Customer GSTIN", required=False, max_len=15)
+        place_raw = validator.text("place_of_supply", "Place of supply", required=False, max_len=2)
         notes = validator.text("notes", "Notes", required=False, max_len=500)
-        business_date = validator.date(
-            "business_date", "Business date", required=True
-        )
-        discount = validator.money(
-            "discount", "Discount", required=False, allow_blank=True, default=0
-        )
+        business_date = validator.date("business_date", "Business date", required=True)
+        discount = validator.money("discount", "Discount", required=False, allow_blank=True, default=0)
+        paid = validator.money("amount_paid", "Amount paid", required=False, allow_blank=True, default=0)
+
+        settings = BusinessSettings.get(tenant_id)
+        try:
+            tax_meta = gst.tax_summary(customer_gstin, settings.state_code, place_raw)
+        except ValueError as exc:
+            field = "customer_gstin" if "GSTIN" in str(exc) else "place_of_supply"
+            validator.errors[field] = str(exc)
+            tax_meta = {"gstin": None, "place_of_supply": settings.state_code or "27", "inter_state": False}
 
         if not rows:
             raise ValidationError(
@@ -115,7 +141,7 @@ def create_sale(raw, user_id: int | None, idempotency_key: str):
             seen_products.add(product_id)
 
             product = db.session.get(Product, product_id)
-            if product is None:
+            if product is None or product.tenant_id != tenant_id:
                 validator.errors[f"items.{index}.product_id"] = "Product not found."
                 continue
             if product.is_archived:
@@ -166,17 +192,52 @@ def create_sale(raw, user_id: int | None, idempotency_key: str):
             validator.errors["discount"] = "Discount cannot be more than the sale subtotal."
         validator.raise_if_errors()
 
+        shares = gst.allocate_discount([item["line_total_paise"] for item in parsed_items], discount_value)
+        taxable_total = cgst_total = sgst_total = igst_total = grand_total = 0
+        for item, share in zip(parsed_items, shares):
+            product = item["product"]
+            calc = gst.calculate_line(
+                item["quantity"], item["unit_price_paise"], int(product.gst_rate_bps or 0),
+                bool(product.tax_inclusive), tax_meta["inter_state"], share,
+            )
+            item.update(calc)
+            taxable_total += calc["taxable_paise"]
+            cgst_total += calc["cgst_paise"]
+            sgst_total += calc["sgst_paise"]
+            igst_total += calc["igst_paise"]
+            grand_total += calc["total_paise"]
+        if grand_total > MAX_TOTAL_PAISE:
+            validator.errors["items"] = "Sale total cannot exceed 10^15 paise."
+            validator.raise_if_errors()
+        paid_value = paid or 0
+        if paid_value > grand_total:
+            validator.errors["amount_paid"] = "Amount paid cannot exceed the invoice total."
+            validator.raise_if_errors()
+
         sale = Sale(
+            tenant_id=tenant_id,
+            branch_id=branch_id,
             reference=_new_reference(business_date),
             customer_name=customer_name or None,
+            customer_gstin=tax_meta["gstin"],
+            customer_state_code=tax_meta["gstin"][:2] if tax_meta["gstin"] else None,
+            place_of_supply=tax_meta["place_of_supply"],
             business_date=business_date,
             notes=notes or None,
             subtotal_paise=subtotal,
             discount_paise=discount_value,
-            total_paise=subtotal - discount_value,
+            taxable_paise=taxable_total,
+            cgst_paise=cgst_total,
+            sgst_paise=sgst_total,
+            igst_paise=igst_total,
+            total_paise=grand_total,
+            amount_paid_paise=paid_value,
+            payment_status=_payment_state(grand_total, paid_value),
             created_by=user_id,
         )
         db.session.add(sale)
+        db.session.flush()
+        sale.invoice_no = _invoice_number(sale, business_date)
         db.session.flush()
 
         for item in parsed_items:
@@ -187,33 +248,38 @@ def create_sale(raw, user_id: int | None, idempotency_key: str):
                     product_id=product.id,
                     product_name=product.name,
                     sku=product.sku,
+                    hsn_code=product.hsn_code,
                     unit=product.unit,
                     quantity=item["quantity"],
                     unit_price_paise=item["unit_price_paise"],
                     line_total_paise=item["line_total_paise"],
+                    discount_share_paise=item["discount_share_paise"],
+                    gst_rate_bps=int(product.gst_rate_bps or 0),
+                    tax_inclusive=bool(product.tax_inclusive),
+                    taxable_paise=item["taxable_paise"],
+                    cgst_paise=item["cgst_paise"],
+                    sgst_paise=item["sgst_paise"],
+                    igst_paise=item["igst_paise"],
                 )
             )
             inventory.change_stock(
-                product,
-                -item["quantity"],
-                "sale",
-                reference_type="sale",
-                reference_id=sale.id,
+                product, -item["quantity"], "sale",
+                reference_type="sale", reference_id=sale.id,
             )
 
         audit.log_event(
-            "sale.created",
-            "sale",
-            sale.id,
-            f"Recorded sale {sale.reference} for {money_input(sale.total_paise)}",
+            "sale.created", "sale", sale.id,
+            f"Recorded sale {sale.invoice_no} for {money_input(sale.total_paise)}",
             details={
-                "reference": sale.reference,
-                "items": len(parsed_items),
-                "total_paise": sale.total_paise,
+                "reference": sale.reference, "invoice_no": sale.invoice_no,
+                "items": len(parsed_items), "total_paise": sale.total_paise,
+                "tax_paise": sale.cgst_paise + sale.sgst_paise + sale.igst_paise,
             },
             user_id=user_id,
         )
-        idempotency.finish(record, {"sale_id": sale.id, "reference": sale.reference})
+        idempotency.finish(record, {
+            "sale_id": sale.id, "reference": sale.reference, "invoice_no": sale.invoice_no,
+        })
         db.session.commit()
         return sale, True
     except Exception:
@@ -223,7 +289,7 @@ def create_sale(raw, user_id: int | None, idempotency_key: str):
 
 def get_sale_or_404(sale_id: int) -> Sale:
     sale = db.session.get(Sale, sale_id)
-    if sale is None:
+    if sale is None or sale.tenant_id != tenancy.current_tenant_id():
         raise NotFoundError("Sale not found.")
     return sale
 
@@ -242,11 +308,18 @@ def void_sale(sale_id: int, reason: str, user_id: int | None) -> Sale:
     sale = get_sale_or_404(sale_id)
     if sale.status == STATUS_VOIDED:
         raise ConflictError("This sale has already been voided.")
+    if sale.returns:
+        raise ConflictError("Sales with recorded returns must be handled through returns, not voided.")
+    if sale.amount_paid_paise > 0 or any(p.status in ("captured", "pending", "created") for p in sale.payments):
+        raise ConflictError("Reverse or remove recorded payments before voiding this sale.")
 
     try:
         result = db.session.execute(
             update(Sale)
-            .where(Sale.id == sale.id, Sale.status == STATUS_COMPLETED)
+            .where(
+                Sale.id == sale.id, Sale.tenant_id == tenancy.current_tenant_id(),
+                Sale.status == STATUS_COMPLETED,
+            )
             .values(status=STATUS_VOIDED, voided_at=utcnow(), void_reason=reason)
         )
         if result.rowcount != 1:
@@ -262,21 +335,13 @@ def void_sale(sale_id: int, reason: str, user_id: int | None) -> Sale:
                     f"Product for line '{item.product_name}' no longer exists; cannot restore stock."
                 )
             inventory.change_stock(
-                product,
-                item.quantity,
-                "sale_void",
-                reference_type="sale",
-                reference_id=sale.id,
-                reason=reason,
+                product, item.quantity, "sale_void",
+                reference_type="sale", reference_id=sale.id, reason=reason,
             )
 
         audit.log_event(
-            "sale.voided",
-            "sale",
-            sale.id,
-            f"Voided sale {sale.reference}",
-            details={"reference": sale.reference, "reason": reason},
-            user_id=user_id,
+            "sale.voided", "sale", sale.id, f"Voided sale {sale.invoice_no or sale.reference}",
+            details={"reference": sale.reference, "reason": reason}, user_id=user_id,
         )
         db.session.commit()
         return sale

@@ -1,22 +1,57 @@
+# BizNova production blueprint for Render.
+#
+# This configuration uses a managed PostgreSQL database, runs Alembic
+# migrations before each deploy and starts the Waitress WSGI server.
+# Read DEPLOYMENT_RENDER.md and complete the checklist there before syncing it.
+databases:
+  - name: biznova-db
+    databaseName: biznova
+    user: biznova
+    # Free PostgreSQL instances expire after 30 days. Use a paid plan for real data.
+    plan: basic-256mb
+
 services:
   - type: web
     name: biznova
     runtime: python
-    plan: free
+    # Free web services sleep and have no persistent disk; product images need a
+    # persistent disk, so the starter plan is the minimum for production use.
+    plan: starter
+    disk:
+      name: biznova-uploads
+      mountPath: /var/data
+      sizeGB: 5
     buildCommand: pip install -r requirements.txt
-    # Free instances have no persistent disk: each start restores the fictional demo snapshot.
-    startCommand: mkdir -p instance && cp -n deploy/biznova_demo.sqlite instance/biznova_demo.sqlite; waitress-serve --host=0.0.0.0 --port=$PORT --threads=8 run:app
-    healthCheckPath: /auth/login
+    preDeployCommand: flask --app run db upgrade
+    startCommand: waitress-serve --host=0.0.0.0 --port=$PORT --threads=8 run:app
+    healthCheckPath: /healthz
     envVars:
       - key: PYTHON_VERSION
-        value: 3.13.5
+        value: "3.13.5"
       - key: BIZNOVA_ENV
         value: production
       - key: SESSION_COOKIE_SECURE
         value: "true"
       - key: DEMO_MODE
+        value: "false"
+      - key: ALLOW_SIGNUP
         value: "true"
       - key: PROXY_FIX_HOPS
         value: "1"
       - key: SECRET_KEY
         generateValue: true
+      - key: CREDENTIAL_ENCRYPTION_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: biznova-db
+          property: connectionString
+      - key: UPLOAD_DIR
+        value: /var/data/uploads
+      # Add Razorpay keys here or per-workspace in Payments settings.
+      # - key: RAZORPAY_KEY_ID
+      #   sync: false
+      # - key: RAZORPAY_KEY_SECRET
+      #   sync: false
+      # - key: RAZORPAY_WEBHOOK_SECRET
+      #   sync: false

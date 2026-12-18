@@ -1,6 +1,7 @@
-from flask import Blueprint, g, render_template
+from flask import Blueprint, abort, g, render_template
 from app.blueprints.common import period_from_request
 from app.services.reports import dashboard_data
+from app.services.permissions import has_permission
 
 bp = Blueprint("dashboard", __name__)
 
@@ -9,5 +10,11 @@ bp = Blueprint("dashboard", __name__)
 def index():
     if getattr(g, "user", None) is None:
         return render_template("home.html")
+    if not has_permission("dashboard.view"):
+        abort(403)
     period = period_from_request()
-    return render_template("dashboard.html", data=dashboard_data(period), period=period)
+    highlights = []
+    if has_permission("insights.view"):
+        from app.services import insights
+        highlights = insights.generate_insights()[:3]
+    return render_template("dashboard.html", data=dashboard_data(period), period=period, highlights=highlights)

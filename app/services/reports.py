@@ -22,6 +22,7 @@ from app.models import (
 )
 from app.models.transactions import STATUS_ACTIVE, STATUS_COMPLETED
 from app.services.clock import business_today
+from app.services import tenancy
 from app.services.errors import ValidationError
 from app.services.money import format_money, money_input
 
@@ -129,6 +130,7 @@ def _sum(column, model, date_column, status_column, status_value, start, end) ->
     _validate_range(start, end)
     value = db.session.scalar(
         select(func.coalesce(func.sum(column), 0)).where(
+            model.tenant_id == tenancy.current_tenant_id(),
             model.business_date >= start,
             model.business_date <= end,
             status_column == status_value,
@@ -142,6 +144,7 @@ def _count(column, model, date_column, status_column, status_value, start, end) 
     return int(
         db.session.scalar(
             select(func.count(column)).where(
+                model.tenant_id == tenancy.current_tenant_id(),
                 model.business_date >= start,
                 model.business_date <= end,
                 status_column == status_value,
@@ -174,7 +177,9 @@ def cash_flow(start, end) -> int:
 def active_product_count() -> int:
     return int(
         db.session.scalar(
-            select(func.count(Product.id)).where(Product.is_archived.is_(False))
+            select(func.count(Product.id)).where(
+                Product.tenant_id == tenancy.current_tenant_id(), Product.is_archived.is_(False)
+            )
         )
         or 0
     )
@@ -184,6 +189,7 @@ def low_stock_count() -> int:
     return int(
         db.session.scalar(
             select(func.count(Product.id)).where(
+                Product.tenant_id == tenancy.current_tenant_id(),
                 Product.is_archived.is_(False),
                 Product.current_stock <= Product.low_stock_threshold,
             )
@@ -196,6 +202,7 @@ def out_of_stock_count() -> int:
     return int(
         db.session.scalar(
             select(func.count(Product.id)).where(
+                Product.tenant_id == tenancy.current_tenant_id(),
                 Product.is_archived.is_(False), Product.current_stock <= 0
             )
         )
@@ -206,7 +213,10 @@ def out_of_stock_count() -> int:
 def low_stock_products(limit: int | None = None):
     stmt = (
         select(Product)
-        .where(Product.is_archived.is_(False), Product.current_stock <= Product.low_stock_threshold)
+        .where(
+            Product.tenant_id == tenancy.current_tenant_id(),
+            Product.is_archived.is_(False), Product.current_stock <= Product.low_stock_threshold,
+        )
         .order_by(Product.current_stock.asc(), Product.name.asc())
     )
     if limit:
@@ -219,6 +229,7 @@ def sales_trend(start: date, end: date) -> list[dict]:
     rows = db.session.execute(
         select(Sale.business_date, func.coalesce(func.sum(Sale.total_paise), 0))
         .where(
+            Sale.tenant_id == tenancy.current_tenant_id(),
             Sale.status == STATUS_COMPLETED,
             Sale.business_date >= start,
             Sale.business_date <= end,
@@ -251,6 +262,7 @@ def top_products(start, end, limit: int = 5) -> list[dict]:
         )
         .join(Sale, SaleItem.sale_id == Sale.id)
         .where(
+            Sale.tenant_id == tenancy.current_tenant_id(),
             Sale.status == STATUS_COMPLETED,
             Sale.business_date >= start,
             Sale.business_date <= end,
@@ -284,6 +296,7 @@ def sales_summary(start, end) -> dict:
             select(func.coalesce(func.sum(SaleItem.quantity), 0))
             .join(Sale, SaleItem.sale_id == Sale.id)
             .where(
+                Sale.tenant_id == tenancy.current_tenant_id(),
                 Sale.status == STATUS_COMPLETED,
                 Sale.business_date >= start,
                 Sale.business_date <= end,
@@ -317,6 +330,7 @@ def expense_summary(start, end) -> dict:
             func.count(Expense.id).label("count"),
         )
         .where(
+            Expense.tenant_id == tenancy.current_tenant_id(),
             Expense.status == STATUS_ACTIVE,
             Expense.business_date >= start,
             Expense.business_date <= end,
@@ -342,7 +356,7 @@ def recent_transactions(start: date, end: date, limit: int = 8) -> list[dict]:
     entries = []
     for sale in db.session.execute(
         select(Sale)
-        .where(Sale.status == STATUS_COMPLETED, Sale.business_date >= start, Sale.business_date <= end)
+        .where(Sale.tenant_id == tenancy.current_tenant_id(), Sale.status == STATUS_COMPLETED, Sale.business_date >= start, Sale.business_date <= end)
         .order_by(Sale.created_at.desc(), Sale.id.desc()).limit(limit)
     ).scalars():
         entries.append(
@@ -360,7 +374,7 @@ def recent_transactions(start: date, end: date, limit: int = 8) -> list[dict]:
         )
     for purchase in db.session.execute(
         select(Purchase)
-        .where(Purchase.status == STATUS_COMPLETED, Purchase.business_date >= start, Purchase.business_date <= end)
+        .where(Purchase.tenant_id == tenancy.current_tenant_id(), Purchase.status == STATUS_COMPLETED, Purchase.business_date >= start, Purchase.business_date <= end)
         .order_by(Purchase.created_at.desc(), Purchase.id.desc()).limit(limit)
     ).scalars():
         entries.append(
@@ -378,7 +392,7 @@ def recent_transactions(start: date, end: date, limit: int = 8) -> list[dict]:
         )
     for expense in db.session.execute(
         select(Expense)
-        .where(Expense.status == STATUS_ACTIVE, Expense.business_date >= start, Expense.business_date <= end)
+        .where(Expense.tenant_id == tenancy.current_tenant_id(), Expense.status == STATUS_ACTIVE, Expense.business_date >= start, Expense.business_date <= end)
         .order_by(Expense.created_at.desc(), Expense.id.desc()).limit(limit)
     ).scalars():
         entries.append(
@@ -403,7 +417,9 @@ def recent_transactions(start: date, end: date, limit: int = 8) -> list[dict]:
 
 def inventory_snapshot() -> list[dict]:
     products = db.session.execute(
-        select(Product).where(Product.is_archived.is_(False)).order_by(Product.name.asc())
+        select(Product).where(
+            Product.tenant_id == tenancy.current_tenant_id(), Product.is_archived.is_(False)
+        ).order_by(Product.name.asc())
     ).scalars()
     rows = []
     for product in products:
@@ -491,7 +507,7 @@ def sales_csv_rows(start, end):
     _validate_range(start, end)
     sales = db.session.execute(
         select(Sale)
-        .where(Sale.status == STATUS_COMPLETED, Sale.business_date >= start, Sale.business_date <= end)
+        .where(Sale.tenant_id == tenancy.current_tenant_id(), Sale.status == STATUS_COMPLETED, Sale.business_date >= start, Sale.business_date <= end)
         .order_by(Sale.business_date.asc(), Sale.id.asc())
     ).scalars()
     rows = []
@@ -515,7 +531,7 @@ def purchases_csv_rows(start, end):
     _validate_range(start, end)
     purchases = db.session.execute(
         select(Purchase)
-        .where(Purchase.status == STATUS_COMPLETED, Purchase.business_date >= start, Purchase.business_date <= end)
+        .where(Purchase.tenant_id == tenancy.current_tenant_id(), Purchase.status == STATUS_COMPLETED, Purchase.business_date >= start, Purchase.business_date <= end)
         .order_by(Purchase.business_date.asc(), Purchase.id.asc())
     ).scalars()
     return [
@@ -535,7 +551,7 @@ def expenses_csv_rows(start, end):
     _validate_range(start, end)
     expenses = db.session.execute(
         select(Expense)
-        .where(Expense.status == STATUS_ACTIVE, Expense.business_date >= start, Expense.business_date <= end)
+        .where(Expense.tenant_id == tenancy.current_tenant_id(), Expense.status == STATUS_ACTIVE, Expense.business_date >= start, Expense.business_date <= end)
         .order_by(Expense.business_date.asc(), Expense.id.asc())
     ).scalars()
     return [

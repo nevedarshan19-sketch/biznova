@@ -1,0 +1,46 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui with context %}
+{% block title %}Team{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">WORKSPACE</p><h1>Team &amp; roles<span class="accent-dot">.</span></h1><p class="page-description">Create employee accounts and control exactly what each person can access.</p></div></div>
+{{ ui.error_summary() }}
+<section class="card">
+  <div class="card-heading"><div><h2>Employees</h2><p class="muted">Owner, manager, accountant, cashier and inventory manager permissions.</p></div></div>
+  <div class="table-wrap"><table class="data-table">
+    <thead><tr><th>User</th><th>Role &amp; branch</th><th>Status</th><th>Actions</th></tr></thead>
+    <tbody>{% for employee in employees %}
+    <tr>
+      <td><strong>{{ employee.display_name }}</strong><div class="muted mono">{{ employee.username }}</div></td>
+      <td>
+        {% if employee.id != current_user.id and employee.role != 'owner' %}
+        <form method="post" action="/team/{{ employee.id }}/update" class="inline-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <select name="role" aria-label="Role for {{ employee.username }}">{% for role in roles %}<option value="{{ role }}" {% if employee.role == role %}selected{% endif %}>{{ role_labels[role] }}</option>{% endfor %}</select>
+          <select name="branch_id" aria-label="Branch for {{ employee.username }}"><option value="">All / unassigned</option>{% for branch in branches %}<option value="{{ branch.id }}" {% if employee.branch_id == branch.id %}selected{% endif %}>{{ branch.name }}</option>{% endfor %}</select>
+          <button class="btn btn-secondary btn-small" type="submit">Save</button>
+        </form>
+        {% else %}<span class="badge badge-success">{{ role_labels[employee.role] }}</span>{% endif %}
+      </td>
+      <td><span class="badge {{ 'badge-success' if employee.is_active else 'badge-warning' }}">{{ 'Active' if employee.is_active else 'Inactive' }}</span></td>
+      <td>{% if employee.id != current_user.id and employee.role != 'owner' %}
+        <form method="post" action="/team/{{ employee.id }}/toggle"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="active" value="{{ '0' if employee.is_active else '1' }}"><button class="btn btn-secondary btn-small" type="submit">{{ 'Deactivate' if employee.is_active else 'Activate' }}</button></form>
+      {% endif %}</td>
+    </tr>
+    {% endfor %}</tbody>
+  </table></div>
+</section>
+<section class="card">
+  <div class="card-heading"><div><h2>Add employee</h2><p class="muted">Usernames are unique across BizNova. Passwords use Argon2id hashing.</p></div></div>
+  <form method="post" action="/team/new" class="form-stack card-body">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="form-grid-2">
+      <label>Username<input name="username" required pattern="[a-z0-9][a-z0-9_.-]{2,39}" maxlength="40"></label>
+      <label>Display name<input name="display_name" required maxlength="120"></label>
+      <label>Role<select name="role">{% for role in roles %}<option value="{{ role }}">{{ role_labels[role] }}</option>{% endfor %}</select></label>
+      <label>Branch<select name="branch_id"><option value="">All branches</option>{% for branch in branches %}<option value="{{ branch.id }}">{{ branch.name }} ({{ branch.code }})</option>{% endfor %}</select></label>
+      <label>Temporary password<input type="password" name="password" required minlength="12" maxlength="128" autocomplete="new-password"></label>
+    </div>
+    <button class="btn btn-primary" type="submit">{{ ui.icon('plus') }}Create employee</button>
+  </form>
+</section>
+{% endblock %}
