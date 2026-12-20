@@ -9,7 +9,7 @@ BizNova is a Flask + SQLAlchemy business ledger for Indian small businesses: mul
 > - Tally exports are generated in Tally's XML/ENVELOPE format plus XLSX/CSV. Validate the import against **your** TallyPrime release before relying on it.
 > - Online payments use real Razorpay HTTP APIs, checkout signature verification and webhook HMAC verification only when **you** configure valid Razorpay credentials. Without credentials, online payment initiation is disabled; manual UPI collection confirmed by staff with a bank UTR remains available. No payment is ever marked successful from browser-side data alone.
 > - AI insights are deterministic calculations over your recorded data (trends, top sellers, low stock, outstanding invoices, returns rate, GST estimate). No external AI provider is called.
-> - Product images are stored on local disk (`UPLOAD_DIR`). S3-compatible storage is **not implemented**; on Render attach a persistent disk (see the production blueprint).
+> - Product images are stored on local disk (`UPLOAD_DIR`). S3-compatible storage is **not implemented**; the free Render blueprint has no persistent disk, so uploads there are ephemeral. On a paid plan, attach a persistent disk (see the deployment docs).
 
 ## Quick start (local)
 
@@ -129,9 +129,9 @@ python -m flask --app run reset-demo --confirm RESET-DEMO
 
 ## Deployment
 
-- [`render.yaml`](render.yaml) now describes a production-style blueprint: Render PostgreSQL database, starter web service with persistent disk for images, `preDeployCommand: flask --app run db upgrade`, Waitress start command and `/healthz` health check.
-- **Before syncing/deploying:** follow the complete checklist in [`docs/DEPLOYMENT_RENDER.md`](docs/DEPLOYMENT_RENDER.md). A deployment/Blueprint sync should only be triggered after explicit approval.
-- The existing live URL `https://biznova-k4te.onrender.com` is not modified by local changes; no commit, push or deploy has been made.
+- [`render.yaml`](render.yaml) describes the free-tier Render blueprint: Render PostgreSQL database `biznova-db` (`plan: free`), free web service `biznova` with no disk, `startCommand` running `flask --app run db upgrade && waitress-serve ...`, and `/healthz` health check. Free services cannot use `preDeployCommand`; uploads are ephemeral and free PostgreSQL expires.
+- To upgrade for real production data: Starter web service, 5 GB disk mounted at `/var/data` with `UPLOAD_DIR=/var/data/uploads`, `preDeployCommand: flask --app run db upgrade`, and a paid `biznova-db` plan.
+- **Before syncing/deploying:** follow the complete checklist in [`docs/DEPLOYMENT_RENDER.md`](docs/DEPLOYMENT_RENDER.md).
 - PostgreSQL backup, restore and security notes are in [`docs/POSTGRES_BACKUP_SECURITY.md`](docs/POSTGRES_BACKUP_SECURITY.md).
 - The original single-owner operator guide remains in [`docs/guide.md`](docs/guide.md); where it differs from this README (multi-workspace roles, PostgreSQL, `/healthz`), this README and the deployment docs take precedence.
 

@@ -162,7 +162,7 @@ Entry flow: browser form → CSRF-protected Flask blueprint → service validati
 ### Remaining gaps / honest limitations
 
 - CSP still allows `'unsafe-inline'` for scripts/styles (existing theme bootstrap/inline handlers); nonce/hash migration not done.
-- Product image storage is local disk only; `UPLOAD_STORAGE`/S3 config keys exist but no S3 adapter is implemented. Render blueprint attaches a persistent disk.
+- Product image storage is local disk only; `UPLOAD_STORAGE`/S3 config keys exist but no S3 adapter is implemented. The free Render blueprint has no persistent disk (uploads are ephemeral); attach a paid disk to persist them.
 - AI provider config keys are reserved and unused; insights are deterministic only.
 - Razorpay live/test-mode flows and webhooks have not been executed against a real merchant account in this environment; unit tests cover service logic and HMAC verification.
 - Tally export formats are generated and validated structurally; import into a live TallyPrime installation is unverified.

@@ -1,7 +1,9 @@
 # BizNova 2.0 — Render Production Deployment Runbook
 
-**Status:** Prepared locally. **Nothing has been committed, pushed or deployed.**
-The existing live site `https://biznova-k4te.onrender.com` still runs the previous deployment.
+**Status:** BizNova 2.0 is committed and pushed (`350514d`). The first deploy attempt
+failed because Render ran the old free-service settings (demo SQLite, no migrations).
+`render.yaml` has been simplified to the free-tier structure Render accepts; sync the
+Blueprint in the Render dashboard to apply it. See section 4.
 
 > **Stop gate:** Do not commit, push, sync a Render Blueprint or deploy until the user has reviewed this checklist and given explicit approval (including answers to the decisions in section 2).
 
@@ -26,7 +28,7 @@ The existing live site `https://biznova-k4te.onrender.com` still runs the previo
 
 - Live Razorpay test-mode order, checkout signature, webhook delivery and refund against your merchant account.
 - Importing Tally XML/XLSX into your specific TallyPrime release.
-- Live Render build/deploy, managed PostgreSQL connection, persistent disk mount and custom domain/DNS.
+- Live Render build/deploy, managed PostgreSQL connection, upload persistence across restarts and custom domain/DNS.
 - Browser QA of the new 2.0 pages on Render (automated browser script was built for the baseline UI and has not been re-run against the new screens).
 
 ---
@@ -35,10 +37,10 @@ The existing live site `https://biznova-k4te.onrender.com` still runs the previo
 
 1. **Approval to commit and push** all uncommitted BizNova 2.0 changes in `BizNova/` to `origin/main` (`https://github.com/nevedarshan19-sketch/biznova.git`).
 2. **Deployment target:**
-   - **Option A (update existing service):** `render.yaml` in this repo is already a production blueprint using the service name `biznova` (the same service name as the current free demo). If the live service is Blueprint-managed, pushing this change to `main` will trigger a Blueprint sync that moves it to the **Starter** plan, adds a **basic-256mb PostgreSQL** database and a **5 GB persistent disk**, and stops using `deploy/biznova_demo.sqlite`. Billing starts and the demo is replaced. The existing `https://biznova-k4te.onrender.com` address may be retained or changed by Render depending on how the service was created.
-   - **Option B (separate new service):** create a new Render Blueprint/service (for example `biznova-prod`) from the same repo while leaving the existing free demo running. This needs a deliberate change to the blueprint/service name before push, or a separate repo/branch. Tell me if you want this; the current `render.yaml` is written for Option A.
+   - **Option A (update existing service) — applied:** `render.yaml` uses the service name `biznova` (the same service name as the current free demo) on the **free** plan with a **free PostgreSQL** database (`biznova-db`) and no persistent disk. Syncing the Blueprint in Render updates the existing service, stops using `deploy/biznova_demo.sqlite`, runs `flask --app run db upgrade` at start-up and serves from PostgreSQL. The existing `https://biznova-k4te.onrender.com` address should be retained.
+   - **Option B (separate new service):** create a new Render Blueprint/service (for example `biznova-prod`) from the same repo while leaving the existing free demo running. This needs a deliberate change to the blueprint/service name before push, or a separate repo/branch.
    - **Option C (stay local):** commit locally only; no push/deploy yet.
-3. **Plan/billing confirmation:** Starter web service + `basic-256mb` PostgreSQL + 5 GB disk. Check current Render pricing before approving. Free web instances cannot attach a disk or use `preDeployCommand`, and free PostgreSQL instances expire after 30 days; they are not suitable for real business data.
+3. **Plan/tier note:** the free blueprint avoids billing, but free Render services cannot attach a disk or use `preDeployCommand`, sleep after inactivity, and free PostgreSQL instances expire (Render's free Postgres currently expires after 30 days). Product images therefore live on the instance's ephemeral filesystem and are lost on spin-down/redeploy. For real business data, upgrade the web service to Starter, attach a 5 GB disk at `/var/data` with `UPLOAD_DIR=/var/data/uploads`, move migrations to `preDeployCommand: flask --app run db upgrade`, and upgrade `biznova-db` to a paid plan. Only change `plan`/add the disk after confirming billing in Render.
 4. **Signup policy:** keep `ALLOW_SIGNUP=true` (anyone can create a workspace from `/auth/signup`) or set `false` and create the first owner via Render Shell (`flask --app run create-owner`) or sign up once and then disable. Confirm which one.
 5. **Custom domain:** production keeps Render's `onrender.com` HTTPS URL unless you provide the exact `.cv` domain and confirm DNS access. No domain/DNS values are guessed here.
 6. **Razorpay:** confirm whether you will provide test/live keys via Render environment variables or via the in-app `/payments/config` screen after deployment. Webhook URL to configure in Razorpay: `https://<your-host>/webhooks/razorpay`; subscribe to `payment.captured`, `payment.authorized`, `payment.failed`, `refund.processed`, `refund.failed`. Start in test mode.
@@ -58,15 +60,15 @@ The existing live site `https://biznova-k4te.onrender.com` still runs the previo
 
 ### Render blueprint settings (`render.yaml`)
 
-- [ ] `databases`: `biznova-db`, `databaseName: biznova`, `user: biznova`, `plan: basic-256mb`.
-- [ ] Web service `biznova`, `plan: starter`, disk `biznova-uploads` mounted at `/var/data`, `UPLOAD_DIR=/var/data/uploads`, `sizeGB: 5`.
+- [ ] `databases`: `biznova-db`, `plan: free` (free PostgreSQL; expires per Render's free-tier terms).
+- [ ] Web service `biznova`, `runtime: python`, `plan: free`, no `disk:` (free instances cannot attach disks).
 - [ ] `buildCommand: pip install -r requirements.txt`.
-- [ ] `preDeployCommand: flask --app run db upgrade` (runs Alembic against the linked PostgreSQL database before the new release goes live).
-- [ ] `startCommand: waitress-serve --host=0.0.0.0 --port=$PORT --threads=8 run:app`.
+- [ ] `startCommand: flask --app run db upgrade && waitress-serve --host=0.0.0.0 --port=$PORT --threads=8 run:app` (free instances cannot use `preDeployCommand`, so Alembic runs at start-up; free services run one instance).
 - [ ] `healthCheckPath: /healthz` (JSON liveness/readiness with `SELECT 1`).
-- [ ] Environment: `PYTHON_VERSION=3.13.5`, `BIZNOVA_ENV=production`, `SESSION_COOKIE_SECURE=true`, `DEMO_MODE=false`, `ALLOW_SIGNUP=<chosen>`, `PROXY_FIX_HOPS=1`, generated `SECRET_KEY`, generated `CREDENTIAL_ENCRYPTION_KEY`, `DATABASE_URL` from `biznova-db` connection string.
+- [ ] Environment: `PYTHON_VERSION=3.13.5`, `BIZNOVA_ENV=production`, `SESSION_COOKIE_SECURE=true`, `DEMO_MODE=false`, `ALLOW_SIGNUP=<chosen>`, `PROXY_FIX_HOPS=1`, generated `SECRET_KEY`, generated `CREDENTIAL_ENCRYPTION_KEY`, `DATABASE_URL` from `biznova-db` connection string. `UPLOAD_DIR` is left unset, so uploads go to `instance/uploads` on the ephemeral filesystem.
 - [ ] Razorpay env vars added only if using global credentials (mark as secret / `sync: false` in Render; never commit values).
 - [ ] Confirm whether any old persistent env override on the existing service (e.g. `DEMO_MODE=true` or old `startCommand`) conflicts with the blueprint; remove obsolete env vars in the Render dashboard.
+- [ ] When upgrading to a paid tier later: set web `plan: starter`, add disk `biznova-uploads` at `/var/data` (`sizeGB: 5`), set `UPLOAD_DIR=/var/data/uploads`, move the migration command to `preDeployCommand`, and upgrade `biznova-db` to `basic-256mb`.
 
 ### Before hitting deploy
 
@@ -80,9 +82,9 @@ The existing live site `https://biznova-k4te.onrender.com` still runs the previo
 ## 4. Deployment steps (run only after explicit approval)
 
 1. `git add` the intended files, `git commit` with a clear message, `git push origin main`.
-2. In Render: allow Blueprint sync or apply the Blueprint to create/update the service and database. Watch the deploy log:
+2. In Render: open the Blueprint and click **Sync/Apply** (the failed auto-deploy did not apply `render.yaml`, so the service was still running the old demo config). Watch the deploy log:
    - build succeeds with Python 3.13.5 and all pinned packages;
-   - pre-deploy executes `flask --app run db upgrade` and reaches head `b2d717e3d155`;
+   - start command executes `flask --app run db upgrade` and reaches head `b2d717e3d155`;
    - service starts with Waitress and passes `/healthz`.
 3. Verify from a terminal:
    ```sh
@@ -98,7 +100,7 @@ The existing live site `https://biznova-k4te.onrender.com` still runs the previo
    - visit `/gst` (GSTR-1 / GSTR-3B views), `/tally` (preview + XLSX/CSV/XML export), `/payments` and `/payments/config`, `/insights`, `/team`, `/branches`;
    - confirm theme is light by default, sidebar is navy, accents are emerald, pages render at mobile/desktop widths.
 5. Payment setup (if approved): enter Razorpay test keys in `/payments/config` or env, configure webhook URL + secret in Razorpay dashboard, make a test payment, confirm webhook log/status in `/payments`, test a refund, then switch to live keys only after test mode passes.
-6. Persistent disk check: restart the service and confirm a previously uploaded product image still loads (`/products/media/<id>/thumb`).
+6. Image check (free tier): upload a product image and confirm the thumbnail shows on `/products` and loads via `/products/media/<id>/thumb`. Note that the free instance has no persistent disk and uploads are lost on redeploy/spin-down; after upgrading to a paid plan with a disk, restart the service and confirm the image still loads.
 7. Security checks: HTTPS redirect/HSTS present, session cookie `Secure`/`HttpOnly`/`SameSite=Lax`, login rate limiting triggers after repeated failures, cross-workspace access returns 404/403 (create a second workspace to verify), `ALLOW_SIGNUP` policy matches decision.
 8. Set up PostgreSQL backups (Render dashboard backups or scheduled `pg_dump`, see `docs/POSTGRES_BACKUP_SECURITY.md`) and test a restore into a disposable database.
 
@@ -118,7 +120,7 @@ The existing live site `https://biznova-k4te.onrender.com` still runs the previo
 ## 6. Signs that deployment must be paused
 
 - Render build fails on new packages (`argon2-cffi`, `cryptography`, `Pillow`, `openpyxl`, `psycopg[binary]`, `qrcode`).
-- `preDeployCommand` migration error on managed PostgreSQL (inspect error; do not force).
+- `flask --app run db upgrade` migration error on managed PostgreSQL (inspect error; do not force).
 - `/healthz` returns 503 (`database: unavailable`) or DB connection uses the wrong driver/URL.
 - Secrets appear in build logs or repository diff.
 - Any billing/plan confirmation unanswered.

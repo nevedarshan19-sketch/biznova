@@ -9,7 +9,7 @@ This document covers the production PostgreSQL deployment prepared for Render. L
 | Data | Location | Backup required |
 | --- | --- | --- |
 | Business data (workspaces, products, invoices, returns, payments, GST/Tally records, audit log, users) | Render PostgreSQL database `biznova-db` | Yes |
-| Product image files and thumbnails | Render persistent disk `biznova-uploads` mounted at `/var/data`, files under `/var/data/uploads` | Yes (separate from database) |
+| Product image files and thumbnails | Free blueprint: ephemeral `instance/uploads` on the web instance (lost on spin-down/redeploy). Paid blueprint: persistent disk `biznova-uploads` at `/var/data`, files under `/var/data/uploads` | Yes (separate from database; requires a paid disk) |
 | Configuration and secrets | Render environment variables (`SECRET_KEY`, `CREDENTIAL_ENCRYPTION_KEY`, optional `RAZORPAY_*`) | Store in a password manager; Render encrypts env vars at rest, but you must keep recoverable copies |
 | Demo snapshot `deploy/biznova_demo.sqlite` | Repository, fictional data only | Not used by production |
 
@@ -21,7 +21,7 @@ Database rows reference image files by `storage_key` / `thumbnail_key`. Back up 
 
 ### 2.1 Render managed backups
 
-Render's PostgreSQL plans provide managed backups depending on plan tier (check the current Render dashboard for `biznova-db`: backups, point-in-time recovery and retention depend on your plan). If the chosen `basic-256mb` plan does not include the retention you need, either schedule your own dumps (below) or upgrade the database plan.
+Render's PostgreSQL plans provide managed backups depending on plan tier (check the current Render dashboard for `biznova-db`: backups, point-in-time recovery and retention depend on your plan). The free plan has limited/no managed backup retention and expires after 30 days; for real business data upgrade the database plan and/or schedule your own dumps (below).
 
 ### 2.2 Manual `pg_dump` (recommended before every deploy and on a schedule)
 
@@ -41,10 +41,12 @@ pg_dump --format=custom --no-owner --no-privileges --file "biznova-$(date +%Y%m%
 
 ### 2.3 Product image files
 
-The persistent disk is attached to the single web service instance. Snapshot/copy it periodically:
+On a paid blueprint the persistent disk is attached to the single web service instance. Snapshot/copy it periodically:
 
 - Use Render Shell to archive `/var/data/uploads` and transfer it over an encrypted channel; or mount/archive via your Render plan's disk snapshot capability if available.
 - Schedule archives immediately **after** a successful database dump so image references in the dump exist in the files copy.
+
+On the free blueprint there is no persistent disk: uploads live in `instance/uploads` on the ephemeral filesystem and are lost when the service spins down or redeploys. Export/download important images or upgrade to a paid disk before storing real product photos.
 
 ### 2.4 PostgreSQL integrity/maintenance checks
 
@@ -82,12 +84,12 @@ Then point a staging app instance at the restored database (`DATABASE_URL=...`) 
 flask --app run db upgrade   # should be a no-op if dump is current; applies newer migrations otherwise
 ```
 
-Verify: login, workspace isolation, product images, invoice totals, payments, Tally/GST exports. Only then consider promoting the restored database (update `DATABASE_URL` and redeploy) and restore the matching `/var/data/uploads` copy to the disk.
+Verify: login, workspace isolation, product images, invoice totals, payments, Tally/GST exports. Only then consider promoting the restored database (update `DATABASE_URL` and redeploy) and, if you use a persistent disk, restore the matching `/var/data/uploads` copy to the disk.
 
 ### 3.2 Full disaster recovery (new Render service/database)
 
 1. Create a new Render PostgreSQL database (same region) and restore the latest dump into it.
-2. Recreate the web service/blueprint with the same env vars (`SECRET_KEY`, `CREDENTIAL_ENCRYPTION_KEY`, `ALLOW_SIGNUP`, `PROXY_FIX_HOPS`, etc.) and attach/restore the uploads archive to `/var/data/uploads`.
+2. Recreate the web service/blueprint with the same env vars (`SECRET_KEY`, `CREDENTIAL_ENCRYPTION_KEY`, `ALLOW_SIGNUP`, `PROXY_FIX_HOPS`, etc.) and, on a paid disk plan, attach/restore the uploads archive to `/var/data/uploads` (free instances have no persistent uploads to restore).
 3. Point `DATABASE_URL` at the restored database; deploy and check `/healthz`.
 4. **Keep the same `SECRET_KEY` and `CREDENTIAL_ENCRYPTION_KEY`** with the restored database, otherwise sessions are invalid and encrypted provider/MFA secrets stored in the database cannot be decrypted.
 5. Verify a product image loads and a test login works; then update DNS/custom domain and Razorpay webhook URLs if the hostname changed.
@@ -137,8 +139,8 @@ Backups contain password hashes and business data. Keep them private. Do not ren
 ### Uploads and media
 
 - [ ] Product images: JPEG/PNG/WEBP only; max 5 MB per file; Pillow re-encodes to JPEG (strips EXIF/polyglot payloads, caps dimensions at 6000 px / 25 MP), generates thumbnails, stores SHA-256; max 8 images per product.
-- [ ] Media is served through tenant-checked Flask routes (`/products/media/<id>` and `/thumb`) with `nosniff`, not by exposing `/var/data/uploads` directly.
-- [ ] Product image storage is **local disk only**. S3/S3-compatible storage is not implemented; keep the persistent disk private and back it up. Running more than one web instance would require shared storage.
+- [ ] Media is served through tenant-checked Flask routes (`/products/media/<id>` and `/thumb`) with `nosniff`, not by exposing the uploads directory directly.
+- [ ] Product image storage is **local disk only**. S3/S3-compatible storage is not implemented. On the free blueprint uploads are ephemeral; for durable images upgrade to a paid plan, keep the persistent disk private, and back it up. Running more than one web instance would require shared storage.
 
 ### Payments
 
@@ -151,7 +153,7 @@ Backups contain password hashes and business data. Keep them private. Do not ren
 ### Database and network
 
 - [ ] Use Render's internal connection string for the web service where possible, or require TLS (`sslmode=require`) externally. Never expose PostgreSQL publicly or share the URL.
-- [ ] Migrations run via `preDeployCommand: flask --app run db upgrade` on PostgreSQL. Tested on PostgreSQL 16 (fresh, legacy backfill, downgrade/re-upgrade); run a backup before deploying migrations with real data.
+- [ ] Migrations run `flask --app run db upgrade` on PostgreSQL: in the free blueprint `startCommand` runs it before Waitress (free instances cannot use `preDeployCommand`); on a paid blueprint use `preDeployCommand: flask --app run db upgrade`. Tested on PostgreSQL 16 (fresh, legacy backfill, downgrade/re-upgrade); run a backup before deploying migrations with real data.
 - [ ] Never run `seed-demo`, `reset-demo`, or `flask db downgrade` on production: the downgrade drops 2.0 tables and data.
 - [ ] Keep the database plan and region consistent with the web service; review Render access controls (team members, 2FA on Render/GitHub accounts).
 - [ ] Rotate database credentials if exposed and update `DATABASE_URL` / blueprint linkage.

@@ -1,29 +1,30 @@
-# BizNova production blueprint for Render.
+# BizNova Render blueprint (free tier).
 #
-# This configuration uses a managed PostgreSQL database, runs Alembic
-# migrations before each deploy and starts the Waitress WSGI server.
-# Read DEPLOYMENT_RENDER.md and complete the checklist there before syncing it.
+# This configuration uses a managed PostgreSQL database and runs Alembic
+# migrations at start-up before launching Waitress.
+#
+# Free-tier limitations to be aware of:
+#   - No persistent disk: product image uploads live on the instance's
+#     ephemeral filesystem and are lost on spin-down/redeploy.
+#   - Free PostgreSQL instances expire; do not treat this as long-term storage.
+#   - The web service spins down after inactivity.
+# When you are ready to keep real business data, upgrade the web service to a
+# paid plan, attach a persistent disk (e.g. `/var/data`, `UPLOAD_DIR=/var/data/uploads`),
+# move `flask --app run db upgrade` back to `preDeployCommand`, and upgrade the
+# database plan. See docs/DEPLOYMENT_RENDER.md.
 databases:
   - name: biznova-db
-    databaseName: biznova
-    user: biznova
-    # Free PostgreSQL instances expire after 30 days. Use a paid plan for real data.
-    plan: basic-256mb
+    plan: free
 
 services:
   - type: web
     name: biznova
     runtime: python
-    # Free web services sleep and have no persistent disk; product images need a
-    # persistent disk, so the starter plan is the minimum for production use.
-    plan: starter
-    disk:
-      name: biznova-uploads
-      mountPath: /var/data
-      sizeGB: 5
+    plan: free
     buildCommand: pip install -r requirements.txt
-    preDeployCommand: flask --app run db upgrade
-    startCommand: waitress-serve --host=0.0.0.0 --port=$PORT --threads=8 run:app
+    # Free web services do not support preDeployCommand, so migrations run at
+    # start-up. Free services run a single instance, so this is safe here.
+    startCommand: flask --app run db upgrade && waitress-serve --host=0.0.0.0 --port=$PORT --threads=8 run:app
     healthCheckPath: /healthz
     envVars:
       - key: PYTHON_VERSION
@@ -46,8 +47,8 @@ services:
         fromDatabase:
           name: biznova-db
           property: connectionString
-      - key: UPLOAD_DIR
-        value: /var/data/uploads
+      # Free plan has no persistent disk. UPLOAD_DIR defaults to instance/uploads
+      # on the ephemeral filesystem; set it when a persistent disk is attached.
       # Add Razorpay keys here or per-workspace in Payments settings.
       # - key: RAZORPAY_KEY_ID
       #   sync: false
