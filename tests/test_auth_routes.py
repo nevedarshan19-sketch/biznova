@@ -203,6 +203,13 @@ def test_authenticated_pages_render_with_security_headers(logged_in, path):
     assert response.headers["Cache-Control"] == "no-store"
 
 
+def test_secure_cookie_deployments_send_hsts_even_when_proxy_hides_scheme(app):
+    app.config["SESSION_COOKIE_SECURE"] = True
+    response = app.test_client().get("/")
+    assert response.status_code == 200
+    assert response.headers["Strict-Transport-Security"] == "max-age=31536000"
+
+
 def test_password_rotation_revokes_other_sessions(app, logged_in, owner):
     other = app.test_client()
     assert other.post('/auth/login', data={'username': 'owner', 'password': TEST_PASSWORD}).status_code == 303

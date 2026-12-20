@@ -4,7 +4,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-from flask import Flask, g, render_template, request
+from flask import Flask, current_app, g, render_template, request
 from flask_wtf.csrf import CSRFError
 from sqlalchemy import event, select
 from sqlalchemy.exc import OperationalError
@@ -186,7 +186,9 @@ def create_app(config_name=None, test_config=None):
             "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
         )
-        if request.is_secure:
+        if request.is_secure or current_app.config.get("SESSION_COOKIE_SECURE"):
+            # HTTPS-only deployments (Render/Cloudflare) may not expose the
+            # original scheme to the app, so tie HSTS to secure-cookie mode.
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
         if request.endpoint != "static":
             response.headers["Cache-Control"] = "no-store"
