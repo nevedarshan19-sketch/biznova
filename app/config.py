@@ -40,8 +40,10 @@ class Config:
     SESSION_REFRESH_EACH_REQUEST = False
     WTF_CSRF_TIME_LIMIT = 8 * 60 * 60
     SQLITE_BUSY_TIMEOUT_MS = 15000
-    LOGIN_MAX_ATTEMPTS = 5
-    LOGIN_WINDOW_SECONDS = 600
+    LOGIN_MAX_ATTEMPTS = int(os.environ.get("LOGIN_MAX_ATTEMPTS", "5"))
+    LOGIN_WINDOW_SECONDS = int(os.environ.get("LOGIN_WINDOW_SECONDS", "600"))
+    SIGNUP_MAX_ATTEMPTS = int(os.environ.get("SIGNUP_MAX_ATTEMPTS", "10"))
+    SIGNUP_WINDOW_SECONDS = int(os.environ.get("SIGNUP_WINDOW_SECONDS", "3600"))
     RATE_LIMIT_BACKEND = os.environ.get("RATE_LIMIT_BACKEND", "db")
     CLIENT_IP_HEADER = os.environ.get("CLIENT_IP_HEADER", "")
     PROXY_FIX_HOPS = int(os.environ.get("PROXY_FIX_HOPS", "0"))

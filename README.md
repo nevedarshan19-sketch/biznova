@@ -81,7 +81,10 @@ Copy `.env.example` to `.env`. Important variables:
 | `ALLOW_SIGNUP` | `true` shows the public workspace signup page; set `false` to disable new workspace creation. |
 | `DATABASE_URL` | Blank = local SQLite. PostgreSQL URLs are converted to the psycopg driver (`postgresql+psycopg://`). |
 | `SESSION_COOKIE_SECURE` | Must be `true` behind HTTPS; `false` is only for loopback HTTP development. |
-| `PROXY_FIX_HOPS` | Trusted reverse-proxy hop count for client IP/scheme (use `1` on Render). |
+| `PROXY_FIX_HOPS` | Number of trusted reverse-proxy hops for scheme/host (use `1` on Render). |
+| `CLIENT_IP_HEADER` | Authoritative client-IP header from the edge proxy (`CF-Connecting-IP` on Render). Trusted from loopback or when `PROXY_FIX_HOPS > 0`; used for rate limits and audit logs. |
+| `LOGIN_MAX_ATTEMPTS`, `LOGIN_WINDOW_SECONDS` | Login attempt limit per client IP and sliding window (default `5` per `600` seconds). Successful login clears the bucket. |
+| `SIGNUP_MAX_ATTEMPTS`, `SIGNUP_WINDOW_SECONDS` | Signup attempt limit per client IP and sliding window (default `10` per `3600` seconds). Every signup POST counts, including successful registrations. |
 | `CREDENTIAL_ENCRYPTION_KEY` | Fernet key used to encrypt Razorpay secrets, MFA secrets and recovery codes. Generate with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. If blank, a key is derived from `SECRET_KEY`; changing either makes stored secrets unreadable. |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Optional global Razorpay credentials used as fallback for tenant 1 when enabled. Per-workspace encrypted config under `/payments/config` takes precedence. |
 | `UPLOAD_DIR` | Local directory for product image files. Defaults to `instance/uploads`. |

@@ -1,16 +1,19 @@
-from flask import Blueprint, flash, g, redirect, render_template, request, session, url_for
+from flask import (
+    Blueprint, current_app, flash, g, make_response, redirect, render_template, request, session, url_for,
+)
 from sqlalchemy import select
 
 from app.extensions import db
 from app.models import AuditEvent, User, utcnow
-from app.security import clear_login_failures, reserve_login_attempt, login_required, safe_next_url, start_session
+from app.security import (
+    clear_login_failures, client_ip, login_required, rate_limit_message, reserve_attempt,
+    safe_next_url, start_session,
+)
 from app.security_crypto import (
     consume_recovery_code, decrypt_secret, hash_password, needs_rehash,
     verify_password, verify_totp,
 )
 from app.services import tenancy, team
-
-from flask import current_app
 
 bp = Blueprint("auth", __name__, url_prefix="/auth")
 _dummy_hash = hash_password("not-a-real-account-password")
@@ -50,7 +53,7 @@ def _finish_login(user):
 def login():
     if getattr(g, "user", None):
         return redirect("/")
-    errors, status = {}, 200
+    errors, status, retry_after = {}, 200, 0
     target = safe_next_url(request.values.get("next"))
     pending_id = session.get("mfa_pending_user_id")
     if request.method == "POST":
@@ -68,8 +71,9 @@ def login():
                 session.pop("mfa_pending_user_id", None)
                 _finish_login(user)
                 return redirect(target, code=303)
-        elif not reserve_login_attempt():
-            errors = {"_form": "Too many sign-in attempts. Please try again in 10 minutes."}
+        elif not (decision := reserve_attempt()).allowed:
+            retry_after = decision.retry_after
+            errors = {"_form": rate_limit_message("Too many sign-in attempts.", retry_after)}
             status = 429
         else:
             username = request.form.get("username", "").strip().lower()[:80]
@@ -99,11 +103,14 @@ def login():
             session.pop("mfa_pending_user_id", None)
         else:
             return render_template("auth/login.html", errors={}, next=target, form={"username": user.username}, mfa_step=True), 200
-    return render_template(
+    response = make_response(render_template(
         "auth/login.html", errors=errors, next=target,
         form={"username": request.form.get("username", "")} if request.method == "POST" else {},
         mfa_step=False,
-    ), status
+    ), status)
+    if retry_after:
+        response.headers["Retry-After"] = str(retry_after)
+    return response
 
 
 @bp.post("/logout")
@@ -121,13 +128,19 @@ def logout():
 def signup():
     if getattr(g, "user", None):
         return redirect("/")
-    errors, status = {}, 200
+    errors, status, retry_after = {}, 200, 0
     if request.method == "POST":
+        signup_key = "signup:" + client_ip()
         if not current_app.config.get("ALLOW_SIGNUP", True):
             errors = {"_form": "Self-service signup is disabled. Contact your administrator."}
             status = 403
-        elif not reserve_login_attempt("signup:" + str(request.remote_addr or "unknown")):
-            errors = {"_form": "Too many signup attempts. Please try again later."}
+        elif not (decision := reserve_attempt(
+            signup_key,
+            limit=current_app.config.get("SIGNUP_MAX_ATTEMPTS", 10),
+            window=current_app.config.get("SIGNUP_WINDOW_SECONDS", 3600),
+        )).allowed:
+            retry_after = decision.retry_after
+            errors = {"_form": rate_limit_message("Too many signup attempts.", retry_after)}
             status = 429
         else:
             try:
@@ -141,10 +154,14 @@ def signup():
                 else:
                     raise
             else:
-                clear_login_failures("signup:" + str(request.remote_addr or "unknown"))
+                # A successful workspace creation is a signup attempt too:
+                # keep it in the quota so repeated registrations are bounded.
                 _finish_login(owner)
                 return redirect("/", code=303)
-    return render_template(
+    response = make_response(render_template(
         "auth/signup.html", errors=errors,
         form=request.form if request.method == "POST" else {},
-    ), status
+    ), status)
+    if retry_after:
+        response.headers["Retry-After"] = str(retry_after)
+    return response

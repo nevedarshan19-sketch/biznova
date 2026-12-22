@@ -39,6 +39,11 @@ services:
         value: "true"
       - key: PROXY_FIX_HOPS
         value: "1"
+      # Render fronts services with Cloudflare. CF-Connecting-IP is set by
+      # Cloudflare and forwarded by Render, so rate limits bucket real clients
+      # rather than the shared Cloudflare/Render edge hop in X-Forwarded-For.
+      - key: CLIENT_IP_HEADER
+        value: CF-Connecting-IP
       - key: SECRET_KEY
         generateValue: true
       - key: CREDENTIAL_ENCRYPTION_KEY

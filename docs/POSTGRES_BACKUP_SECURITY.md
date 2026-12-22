@@ -123,7 +123,7 @@ Backups contain password hashes and business data. Keep them private. Do not ren
 
 - [ ] `BIZNOVA_ENV=production` forces `SESSION_COOKIE_SECURE=true`; serve HTTPS only (Render provides TLS). Local `development`/HTTP is not for real data.
 - [ ] Session cookies are `HttpOnly`, `SameSite=Lax`, `Secure` in production; lifetime and idle timeout are 8 hours.
-- [ ] `PROXY_FIX_HOPS=1` on Render so client IP and HTTPS scheme come from Render's single proxy. Do not raise it unless you add exactly that many proxies; do not set `CLIENT_IP_HEADER` on Render.
+- [ ] `PROXY_FIX_HOPS=1` on Render (for scheme/host). Also set `CLIENT_IP_HEADER=CF-Connecting-IP`: Render fronts services with Cloudflare, and Werkzeug's one-hop ProxyFix reads the rightmost `X-Forwarded-For` entry (the shared Cloudflare/Render edge) rather than the visitor. `CF-Connecting-IP` is set by Cloudflare and forwarded by Render, so rate limits and audit records use the real client IP. Do not trust arbitrary client-supplied IP headers outside loopback or a configured proxy.
 - [ ] Security headers verified: `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, `Permissions-Policy`, HSTS on HTTPS, `Cache-Control: no-store` on non-static responses.
 - [ ] **Residual CSP risk:** `script-src 'self' 'unsafe-inline'` and `style-src 'self' 'unsafe-inline'` remain because existing templates/JS use inline handlers and theme bootstrap. Jinja autoescaping and CSRF tokens are enabled, but tightening CSP to nonces/hashes is a recommended future hardening item. Do not add untrusted HTML.
 
@@ -134,7 +134,7 @@ Backups contain password hashes and business data. Keep them private. Do not ren
 - [ ] Passwords are hashed with Argon2id; legacy Werkzeug hashes upgrade on successful login.
 - [ ] Assign least-privilege roles (`manager`, `accountant`, `cashier`, `inventory_manager`) and deactivate departed staff (toggle in `/team`). Only owners manage team/branches/settings; refunds/voids are permission-gated.
 - [ ] Workspace isolation is enforced server-side on every tenant-owned query and media route; verify cross-workspace IDs return 404/403 in smoke tests.
-- [ ] Login rate limiting is DB-backed (survives restarts; shared across processes using the same database). It is login-focused abuse protection, not a full WAF; put Render/Cloudflare rate rules in front for internet-facing public signup if needed.
+- [ ] Login and signup rate limiting are DB-backed sliding windows (survive restarts; shared across processes using the same database), bucketed per real client IP. Login allows `LOGIN_MAX_ATTEMPTS` (default 5) per `LOGIN_WINDOW_SECONDS` (300-600s suggested) and clears on success; signup allows `SIGNUP_MAX_ATTEMPTS` (default 10) per `SIGNUP_WINDOW_SECONDS` (default 3600s) and counts every POST, including successful registrations. 429 responses include a `Retry-After` header and a human-readable wait time. This is application-level abuse protection, not a full WAF; put Cloudflare/Render rate rules in front for internet-facing public signup if needed.
 
 ### Uploads and media
 

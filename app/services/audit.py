@@ -16,9 +16,10 @@ def log_event(
 ) -> AuditEvent:
     ip_address = None
     try:
-        from flask import has_request_context, request
+        from flask import has_request_context
         if has_request_context():
-            ip_address = (request.remote_addr or "")[:64] or None
+            from app.security import client_ip
+            ip_address = client_ip()[:64] or None
     except Exception:
         pass
     event = AuditEvent(

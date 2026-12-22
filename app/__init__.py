@@ -35,6 +35,15 @@ def create_app(config_name=None, test_config=None):
     if app.config["PROXY_FIX_HOPS"]:
         hops = app.config["PROXY_FIX_HOPS"]
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=hops, x_proto=hops)
+    if app.config.get("SESSION_COOKIE_SECURE"):
+        @app.before_request
+        def force_https_scheme():
+            # HTTPS-only deployments (Render behind Cloudflare) may expose an
+            # internal HTTP hop through X-Forwarded-Proto. Secure-cookie mode
+            # only serves HTTPS, so canonicalize the scheme for url_root, HSTS
+            # and external links such as the Razorpay webhook URL.
+            request.environ["wsgi.url_scheme"] = "https"
+            request.scheme = "https"
     db.init_app(app)
     migrate.init_app(app, db, render_as_batch=uri.startswith("sqlite:"))
     csrf.init_app(app)
