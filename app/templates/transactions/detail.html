@@ -14,16 +14,56 @@
 </article>
 
 {% if kind == 'sale' and transaction.status != 'voided' %}
-<section class="card no-print" id="payments"><div class="card-heading"><div><p class="eyebrow">COLLECTIONS</p><h2>Payments &amp; refunds</h2><p class="muted">Balance to collect: <strong>{{ payment_outstanding|money }}</strong> · Invoice status: <span class="badge {{ 'badge-success' if transaction.payment_status == 'paid' else 'badge-warning' if transaction.payment_status == 'partial' else 'badge-neutral' }}">{{ transaction.payment_status }}</span></p></div></div>
-<div class="card-body">
-{% if sale_payments %}<div class="table-scroll"><table class="data-table"><thead><tr><th>Payment</th><th>Provider</th><th class="numeric">Amount</th><th class="numeric">Refunded</th><th>Status</th><th>Reference</th></tr></thead><tbody>{% for p in sale_payments %}<tr><td class="mono">#{{ p.id }}</td><td>{{ p.provider }}{% if p.method %}<small class="cell-meta">{{ p.method }}</small>{% endif %}</td><td class="numeric amount">{{ p.amount_paise|money }}</td><td class="numeric">{{ (p.amount_refunded_paise or 0)|money }}</td><td><span class="badge {{ 'badge-success' if p.status == 'captured' else 'badge-warning' if p.status in ['pending','created'] else 'badge-danger' if p.status == 'failed' else 'badge-neutral' }}">{{ p.status|replace('_',' ') }}</span></td><td class="mono">{{ p.utr or p.provider_order_id or '—' }}</td></tr>
-{% if p.status == 'pending' and p.provider == 'manual' and can('payments.manage') %}<tr><td colspan="6"><form method="post" action="/payments/{{ p.id }}/manual-confirm" class="inline-form">{{ ui.csrf() }}<label class="sr-only" for="utr-{{ p.id }}">UPI / bank reference (UTR)</label><input id="utr-{{ p.id }}" name="utr" required minlength="6" maxlength="64" placeholder="Bank UTR / reference"><label class="hint"><input type="checkbox" name="confirm_received" value="1" required> Full {{ p.amount_paise|money }} received in bank</label><button class="btn btn-primary btn-small" type="submit">Record received</button></form>{% if p.upi_uri %}<p class="hint mono preserve-lines">UPI intent: {{ p.upi_uri }}</p>{% endif %}</td></tr>{% endif %}
-{% if p.status in ['captured','partially_refunded'] and can('payments.refund') and (p.amount_paise - (p.amount_refunded_paise or 0)) > 0 %}<tr><td colspan="6"><details><summary>Refund this payment</summary><form method="post" action="/payments/{{ p.id }}/refund" class="form-stack">{{ ui.csrf() }}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-{{ p.id }}"><div class="form-grid-2"><label>Refund amount<input name="amount" inputmode="decimal" required value="{{ (p.amount_paise - (p.amount_refunded_paise or 0)) / 100 }}"></label><label>Reason<input name="reason" required minlength="3" maxlength="300" placeholder="Return or adjustment reason"></label>{% if p.provider == 'manual' %}<label>Bank / UPI refund reference<input name="manual_reference" required minlength="4" maxlength="120"></label>{% endif %}</div><button class="btn btn-secondary btn-small" type="submit">Initiate refund</button></form></details></td></tr>{% endif %}
-{% endfor %}</tbody></table></div>{% else %}<p class="muted">No payments recorded on this sale yet.</p>{% endif %}
-{% if can('payments.manage') and payment_outstanding > 0 %}
-<form method="post" action="/payments/sales/{{ transaction.id }}/new" class="form-stack" style="margin-top:18px">{{ ui.csrf() }}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}"><h3>Collect a payment</h3>{% if provider_live %}<p class="hint">Razorpay live credentials are active. An order (and optional UPI QR) will be created server-side; confirm via Razorpay checkout verification or the signed webhook.</p>{% elif manual_config %}<p class="hint">Manual UPI mode: pay to <strong class="mono">{{ manual_config.upi_vpa }}</strong> using the intent generated below, then record the bank reference once received.</p>{% else %}<p class="hint">No provider is enabled. An owner can configure Razorpay or manual UPI in <a href="/payments/config">payment settings</a>.</p>{% endif %}<div class="inline-form"><label class="sr-only" for="pay-amount">Amount</label><input id="pay-amount" name="amount" inputmode="decimal" required value="{{ payment_outstanding / 100 }}" style="max-width:160px"><label class="sr-only" for="pay-channel">Channel</label><select id="pay-channel" name="channel"><option value="upi">UPI / payment link</option><option value="upi_qr">UPI QR (Razorpay)</option></select>{% if not provider_live and not manual_config %}<button class="btn btn-secondary btn-small" type="button" disabled>Create payment request</button>{% else %}<button class="btn btn-primary btn-small" type="submit">Create payment request</button>{% endif %}</div></form>
-{% endif %}
-</div></section>
+<section class="card no-print" id="payments">
+  <div class="card-heading">
+    <div><p class="eyebrow">COLLECTIONS</p><h2>Payments, refunds &amp; UPI reconciliation</h2><p class="muted">Balance to collect: <strong>{{ payment_balance|money }}</strong> · Invoice status: <span class="badge {{ 'badge-success' if transaction.payment_status == 'paid' else 'badge-warning' if transaction.payment_status == 'partial' else 'badge-neutral' }}">{{ transaction.payment_status }}</span></p></div>
+    {% if payment_balance > 0 %}<a class="btn btn-secondary btn-small" href="/payments/sales/{{ transaction.id }}/qr">{{ ui.icon('sale') }}UPI QR</a>{% endif %}
+  </div>
+  <div class="card-body">
+    {% if sale_payments %}
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Payments recorded on this sale">
+      <table class="data-table">
+        <thead><tr><th>Payment</th><th>Method</th><th class="numeric">Amount</th><th class="numeric">Refunded</th><th>Status</th><th>Reference / UTR</th><th>Paid / recorded</th></tr></thead>
+        <tbody>
+        {% for p in sale_payments %}
+          <tr>
+            <td class="mono">#{{ p.id }}</td>
+            <td>{{ p.method or p.provider }}{% if p.provider == 'manual' and p.method != 'UPI' %}<small class="cell-meta">{{ p.provider }}</small>{% endif %}</td>
+            <td class="numeric amount">{{ p.amount_paise|money }}</td>
+            <td class="numeric">{{ (p.amount_refunded_paise or 0)|money }}</td>
+            <td><span class="badge {{ 'badge-success' if p.status == 'captured' else 'badge-warning' if p.status in ['pending','created'] else 'badge-danger' if p.status == 'failed' else 'badge-neutral' }}">{{ p.status|replace('_',' ') }}</span></td>
+            <td class="mono">{{ p.utr or p.provider_order_id or '—' }}</td>
+            <td>{{ (p.paid_at or p.created_at)|localtime }}</td>
+          </tr>
+          {% if p.status in ['captured','partially_refunded'] and can('payments.refund') and (p.amount_paise - (p.amount_refunded_paise or 0)) > 0 %}
+          <tr><td colspan="7"><details><summary>Refund this payment</summary><form method="post" action="/payments/{{ p.id }}/refund" class="form-stack">{{ ui.csrf() }}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-{{ p.id }}"><div class="form-grid-2"><label>Refund amount<input name="amount" inputmode="decimal" required value="{{ (p.amount_paise - (p.amount_refunded_paise or 0))|money_input }}"></label><label>Reason<input name="reason" required minlength="3" maxlength="300" placeholder="Return or adjustment reason"></label>{% if p.provider == 'manual' %}<label>Bank / UPI refund reference<input name="manual_reference" required minlength="4" maxlength="120"></label>{% endif %}</div><button class="btn btn-secondary btn-small" type="submit">Initiate refund</button></form></details></td></tr>
+          {% endif %}
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}<p class="muted">No payments recorded on this sale yet.</p>{% endif %}
+    {% if payment_balance > 0 %}
+      {% if can('payments.manage') %}
+      <div class="payment-actions">
+        <div>
+          <h3>Collect this invoice</h3>
+          <p class="hint">{% if manual_config %}Generate a dynamic UPI QR for <strong class="mono">{{ manual_config.upi_vpa }}</strong> (works with Google Pay and other UPI apps), or reconcile a bank credit that already arrived.{% else %}Reconcile a bank credit that already arrived, or ask the owner to enable your UPI ID in <a href="/payments/config">payment settings</a> to generate QR codes.{% endif %}</p>
+        </div>
+        <div class="invoice-actions">
+          <a class="btn btn-secondary btn-small" href="/payments/sales/{{ transaction.id }}/qr">Generate UPI QR</a>
+          <a class="btn btn-primary btn-small" href="/payments/reconcile/{{ transaction.id }}">Reconcile payment</a>
+        </div>
+      </div>
+      {% else %}
+      <p class="hint">Only staff with payment reconciliation permission can record a receipt. Current outstanding balance: <strong>{{ payment_balance|money }}</strong>.</p>
+      {% endif %}
+    {% endif %}
+    {% if provider_live and can('payments.manage') and payment_balance > 0 %}
+    <form method="post" action="/payments/sales/{{ transaction.id }}/new" class="form-stack payment-collect-form">{{ ui.csrf() }}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}"><h3>Razorpay online checkout</h3><p class="hint">Razorpay live credentials are active. An order (and optional UPI QR) will be created server-side; confirm via Razorpay checkout verification or the signed webhook.</p><div class="inline-form"><label class="sr-only" for="pay-amount">Amount</label><input id="pay-amount" name="amount" inputmode="decimal" required value="{{ payment_balance|money_input }}" class="payment-amount-input"><label class="sr-only" for="pay-channel">Channel</label><select id="pay-channel" name="channel"><option value="upi">UPI / payment link</option><option value="upi_qr">UPI QR (Razorpay)</option></select><button class="btn btn-primary btn-small" type="submit">Create Razorpay request</button></div></form>
+    {% endif %}
+  </div>
+</section>
 {% endif %}
 
 {% if kind == 'sale' and returns %}

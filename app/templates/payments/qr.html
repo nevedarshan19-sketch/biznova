@@ -1,0 +1,76 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui with context %}
+{% block title %}UPI QR · {{ sale.invoice_no or sale.reference }}{% endblock %}
+{% block content %}
+<a class="back-link no-print" href="/payments">{{ ui.icon('back') }}Manual reconciliation</a>
+<div class="page-heading">
+  <div>
+    <p class="eyebrow">DYNAMIC UPI QR</p>
+    <h1>Collect via UPI<span class="accent-dot">.</span></h1>
+    <p class="page-description">Let the customer scan this invoice-specific QR in Google Pay or any UPI app, then reconcile the real bank credit from the dashboard.</p>
+  </div>
+  <div class="heading-actions">
+    {% if can('payments.manage') and details %}<a class="btn btn-primary" href="{{ reconcile_url }}">{{ ui.icon('check') }}Reconcile payment</a>{% endif %}
+    <a class="btn btn-secondary" href="/sales/{{ sale.id }}">View invoice</a>
+  </div>
+</div>
+{{ ui.error_summary() }}
+{% if not details %}
+<section class="card">
+  <div class="card-body">
+    <div class="notice notice-info"><div>{{ ui.icon('info') }}</div><div><strong>UPI QR is not available for this invoice.</strong><p>{{ errors.get('_form', 'Configure and enable a UPI ID in payment settings first.') }}</p>{% if can('settings.manage') %}<p><a href="/payments/config">Open payment settings</a></p>{% endif %}</div></div>
+    <p class="muted">Invoice {{ sale.invoice_no or sale.reference }} · outstanding balance {{ sale.balance_due_paise|money }}.</p>
+  </div>
+</section>
+{% else %}
+<div class="two-col">
+  <section class="card form-card">
+    <div class="qr-layout">
+      <div class="qr-panel">
+        <img class="qr-image" src="{{ qr_png_url }}" alt="UPI QR code for invoice {{ details.invoice_no }} — {{ details.amount_text }} {{ business.currency }} to {{ details.upi_vpa }}" width="220" height="220">
+        <p class="hint">Scan with Google Pay or any UPI app</p>
+        <a class="btn btn-secondary btn-small" href="{{ qr_download_url }}" download>{{ ui.icon('download') }}Download QR</a>
+      </div>
+      <div class="qr-details">
+        <dl class="recon-summary">
+          <div><dt>Invoice number</dt><dd class="mono">{{ details.invoice_no }}</dd></div>
+          <div><dt>Payee name</dt><dd>{{ details.payee_name }}</dd></div>
+          <div><dt>UPI ID</dt><dd class="mono">{{ details.upi_vpa }}</dd></div>
+          <div><dt>Exact amount</dt><dd class="amount">{{ details.amount_paise|money }}</dd></div>
+          <div><dt>Invoice date</dt><dd>{{ details.invoice_date.strftime('%d %b %Y') }}</dd></div>
+          <div><dt>Customer</dt><dd>{{ details.customer_name }}</dd></div>
+          <div><dt>Invoice total</dt><dd>{{ details.total_paise|money }}</dd></div>
+          <div><dt>Outstanding balance</dt><dd>{{ details.outstanding_paise|money }}</dd></div>
+        </dl>
+        <div class="qr-actions">
+          <button class="btn btn-secondary btn-small" type="button" data-copy="{{ details.upi_vpa }}" data-copy-label="UPI ID">{{ ui.icon('check') }}Copy UPI ID</button>
+          <button class="btn btn-secondary btn-small" type="button" data-copy="{{ details.upi_uri }}" data-copy-label="UPI payment link">{{ ui.icon('check') }}Copy UPI link</button>
+        </div>
+        <div>
+          <p class="eyebrow">UPI PAYMENT LINK</p>
+          <p class="qr-uri mono">{{ details.upi_uri }}</p>
+        </div>
+        <form method="get" action="/payments/sales/{{ sale.id }}/qr" class="qr-amount-form no-print">
+          <div class="field"><label for="qr-amount">Generate QR for another amount (partial payment)</label><input id="qr-amount" name="amount" inputmode="decimal" value="{{ details.amount_text }}" placeholder="{{ details.outstanding_paise|money_input }}"></div>
+          <button class="btn btn-secondary btn-small" type="submit">Update QR</button>
+        </form>
+        <p class="hint">Maximum collectible: {{ details.outstanding_paise|money }}. Generating or scanning this QR does not mark the invoice paid. After the credit appears in your bank / Google Pay account, {{ 'reconcile it with the UTR.' if can('payments.manage') else 'authorized staff can reconcile it with the UTR.' }}</p>
+      </div>
+    </div>
+  </section>
+  <aside class="form-aside">
+    <div class="aside-callout">
+      {{ ui.icon('shield') }}
+      <h2>How it works</h2>
+      <p><strong>1.</strong> Customer scans the QR or pays to the UPI ID using Google Pay or another UPI app.</p>
+      <p><strong>2.</strong> You check the actual credit in your bank / Google Pay statement.</p>
+      <p><strong>3.</strong> Staff with reconciliation permission record the UTR, received amount and payment date in BizNova.</p>
+      <p>The invoice stays <strong>{{ sale.payment_status }}</strong> until that confirmation is saved.</p>
+      <hr>
+      <h3>Invoice</h3>
+      <p><a href="/sales/{{ sale.id }}">{{ details.invoice_no }}</a> · {{ details.customer_name }}<br>Paid so far: {{ details.paid_paise|money }}<br>Outstanding: {{ details.outstanding_paise|money }}</p>
+    </div>
+  </aside>
+</div>
+{% endif %}
+{% endblock %}

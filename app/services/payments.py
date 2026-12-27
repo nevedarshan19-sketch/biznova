@@ -1,10 +1,11 @@
-"""Real payment-provider integration, verified webhooks, reconciliation and refunds.
+"""Payments, manual UPI reconciliation, optional Razorpay and refunds.
 
-Razorpay is called over HTTPS with server-side credentials; no payment is ever
-marked captured from a browser callback or an unverified webhook. Workspaces
-that only collect UPI manually can configure a VPA and record a payment with
-the bank/UTR reference, which is explicitly stored as a manually-recorded
-payment (never as a verified provider capture).
+The primary collection workflow is manual UPI reconciliation: staff generate a
+UPI QR for an unpaid invoice, check the real bank/GPay credit, then record the
+UTR, received amount, payment date and reconciling staff member. An invoice is
+only marked paid/partial from that authorized backend confirmation. Razorpay
+remains an optional provider whose payments require server-side API or signed
+webhook verification and are never captured from a browser callback.
 """
 import base64
 import hashlib
@@ -14,15 +15,18 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from uuid import uuid4
 
 from flask import current_app
-from sqlalchemy import select, update
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.orm import selectinload
 
 from app.extensions import db
 from app.models import (
     Payment, PaymentConfig, PaymentWebhookEvent, Refund, Sale, SalesReturn, BusinessSettings,
+    User, STATUS_COMPLETED,
     PAYMENT_CAPTURED, PAYMENT_CREATED, PAYMENT_FAILED, PAYMENT_PENDING,
     PAYMENT_REFUNDED, PAYMENT_PARTIALLY_REFUNDED,
     REFUND_FAILED, REFUND_PROCESSED, REFUND_REQUESTED, MANUAL_REFUND_RECORDED,
@@ -30,19 +34,27 @@ from app.models import (
     PAYMENT_UNPAID, PAYMENT_PARTIAL, PAYMENT_PAID,
     utcnow,
 )
-from app.security_crypto import decrypt_secret, encrypt_secret
+from app.security_crypto import decrypt_secret, encrypt_secret, qr_png_bytes
 from app.services import audit, idempotency, tenancy
+from app.services.clock import business_today
 from app.services.errors import (
-    ConflictError, FormValidator, NotFoundError, ServiceError, ValidationError,
+    ConflictError, ForbiddenError, FormValidator, NotFoundError, ServiceError, ValidationError,
 )
 from app.services.money import parse_paise
+from app.services.permissions import has_permission
 from app.services.transactions import atomic_write
 
 VPA_RE = re.compile(r"^[A-Za-z0-9._-]{2,256}@[A-Za-z][A-Za-z0-9.]{1,63}$")
 UTR_RE = re.compile(r"^[A-Za-z0-9]{6,64}$")
 KEY_ID_RE = re.compile(r"^[A-Za-z0-9_]{6,80}$")
 ACTIVE_PAYMENT_STATUSES = (PAYMENT_CREATED, PAYMENT_PENDING, PAYMENT_CAPTURED)
+CAPTURED_PAYMENT_STATUSES = (PAYMENT_CAPTURED, PAYMENT_PARTIALLY_REFUNDED, PAYMENT_REFUNDED)
 REFUNDABLE_PAYMENT_STATUSES = (PAYMENT_CAPTURED, PAYMENT_PARTIALLY_REFUNDED)
+RECONCILIATION_STATUS_LABELS = {
+    "pending": "Pending",
+    "partially_reconciled": "Partially reconciled",
+    "reconciled": "Reconciled",
+}
 
 
 class PaymentProviderError(ServiceError):
@@ -100,6 +112,28 @@ def active_manual_config(tenant_id: int | None = None) -> PaymentConfig | None:
     return None
 
 
+def manual_upi_details(tenant_id: int | None = None) -> dict:
+    """Enabled personal/business Google Pay UPI details for QR generation."""
+    tenant_id = tenant_id or tenancy.current_tenant_id()
+    row = active_manual_config(tenant_id)
+    if row is None or not (row.upi_vpa or "").strip():
+        raise PaymentNotConfigured(
+            "Configure and enable your Google Pay / UPI ID in Payment settings before generating a UPI QR."
+        )
+    settings = BusinessSettings.get(tenant_id)
+    payee_name = (
+        (row.payee_name or "").strip()
+        or (settings.business_name or "").strip()
+        or (current_app.config.get("BILLING_PAYEE_NAME") or "").strip()
+        or "BizNova Business"
+    )
+    return {
+        "upi_vpa": row.upi_vpa.strip(),
+        "payee_name": payee_name[:120],
+        "config": row,
+    }
+
+
 def masked_key_id(key_id: str | None) -> str:
     if not key_id:
         return ""
@@ -111,8 +145,16 @@ def masked_key_id(key_id: str | None) -> str:
 @atomic_write
 def save_config(form, actor) -> PaymentConfig:
     tenant_id = actor.tenant_id
+    if not has_permission("settings.manage", actor):
+        raise ForbiddenError("Only the workspace owner can change payment settings.")
     validator = FormValidator(form)
-    provider = validator.choice("provider", "Provider", {"razorpay", "manual"})
+    row = get_config(tenant_id)
+    raw_provider = str(form.get("provider", "") or "").strip()
+    if raw_provider:
+        provider = validator.choice("provider", "Provider", {"razorpay", "manual"})
+    else:
+        # Default to Google Pay / manual UPI when the provider field is omitted.
+        provider = row.provider if row else "manual"
     key_id = validator.text("key_id", "Razorpay Key ID", required=False, max_len=80)
     key_secret = form.get("key_secret", "").strip()
     webhook_secret = form.get("webhook_secret", "").strip()
@@ -129,7 +171,6 @@ def save_config(form, actor) -> PaymentConfig:
         validator.errors["upi_vpa"] = "Enter a valid UPI ID such as business@bank."
     validator.raise_if_errors()
 
-    row = get_config(tenant_id)
     if row is None:
         row = PaymentConfig(tenant_id=tenant_id, provider=provider)
         db.session.add(row)
@@ -227,6 +268,11 @@ def reserved_amount(sale_id: int) -> int:
     ) or 0)
 
 
+def invoice_balance_paise(sale: Sale) -> int:
+    """Actual unpaid balance of an invoice (ignores open payment requests)."""
+    return max(0, int(sale.total_paise) - int(sale.amount_paid_paise))
+
+
 def outstanding_paise(sale: Sale) -> int:
     return max(0, int(sale.total_paise) - int(sale.amount_paid_paise) - reserved_amount(sale.id))
 
@@ -242,7 +288,7 @@ def _recompute_sale_payment(sale: Sale) -> None:
         sale.payment_status = PAYMENT_PAID
 
 
-def _apply_capture(payment: Payment, *, method: str | None = None, vpa: str | None = None, utr: str | None = None, provider_payment_id: str | None = None, provider_txn_id: str | None = None) -> bool:
+def _apply_capture(payment: Payment, *, method: str | None = None, vpa: str | None = None, utr: str | None = None, provider_payment_id: str | None = None, provider_txn_id: str | None = None, paid_at: datetime | None = None) -> bool:
     """Mark a payment captured once and update the invoice paid amount."""
     if payment.status == PAYMENT_CAPTURED:
         return False
@@ -262,7 +308,7 @@ def _apply_capture(payment: Payment, *, method: str | None = None, vpa: str | No
         payment.provider_payment_id = provider_payment_id[:120]
     if provider_txn_id:
         payment.provider_txn_id = provider_txn_id[:120]
-    payment.paid_at = utcnow()
+    payment.paid_at = paid_at or utcnow()
     payment.failure_reason = None
     sale.amount_paid_paise = min(int(sale.total_paise), int(sale.amount_paid_paise) + int(payment.amount_paise))
     _recompute_sale_payment(sale)
@@ -275,6 +321,66 @@ def _sale_payload(sale: Sale) -> dict:
         "total_paise": sale.total_paise, "amount_paid_paise": sale.amount_paid_paise,
         "payment_status": sale.payment_status, "balance_due_paise": max(0, sale.total_paise - sale.amount_paid_paise),
     }
+
+
+# --------------------------------------------------------------------------- dynamic UPI QR
+
+def upi_payment_details(sale: Sale | int, *, amount_paise: int | None = None) -> dict:
+    """Build a dynamic UPI intent (and QR metadata) for an unpaid invoice.
+
+    Works with Google Pay and any NPCI UPI-compatible app via the standard
+    ``upi://pay`` URI. No provider API is called and generation never changes
+    invoice payment state.
+    """
+    if not isinstance(sale, Sale):
+        sale = get_sale_for_tenant(int(sale))
+    if sale.tenant_id != tenancy.current_tenant_id():
+        raise NotFoundError("Sale not found.")
+    if sale.status != STATUS_COMPLETED:
+        raise ConflictError("Voided invoices cannot take a UPI payment.")
+    balance = invoice_balance_paise(sale)
+    if balance <= 0:
+        raise ConflictError("This invoice is already fully paid. No UPI QR is needed.")
+    amount = balance if amount_paise is None else int(amount_paise)
+    if amount <= 0:
+        raise ValidationError("UPI QR amount must be greater than zero.", {"amount": "Enter an amount greater than zero."})
+    if amount > balance:
+        raise ValidationError(
+            "Excess payment detected: amount exceeds the outstanding balance.",
+            {"amount": f"Maximum collectible via this QR is {balance / 100:.2f}."},
+        )
+    details = manual_upi_details(sale.tenant_id)
+    invoice_no = sale.invoice_no or sale.reference or f"S{sale.id}"
+    amount_text = f"{Decimal(amount) / 100:.2f}"
+    params = urllib.parse.urlencode({
+        "pa": details["upi_vpa"],
+        "pn": details["payee_name"],
+        "am": amount_text,
+        "cu": "INR",
+        "tn": f"Invoice {invoice_no}"[:50],
+        "tr": f"BN{sale.tenant_id}-{sale.id}-{amount}"[:35],
+    })
+    uri = f"upi://pay?{params}"
+    return {
+        "sale": sale,
+        "invoice_no": invoice_no,
+        "invoice_date": sale.business_date,
+        "customer_name": sale.customer_name or "Walk-in customer",
+        "total_paise": int(sale.total_paise),
+        "paid_paise": int(sale.amount_paid_paise),
+        "outstanding_paise": balance,
+        "amount_paise": amount,
+        "amount_text": amount_text,
+        "upi_vpa": details["upi_vpa"],
+        "payee_name": details["payee_name"],
+        "upi_uri": uri,
+        "uri": uri,
+    }
+
+
+def upi_qr_png(sale: Sale | int, *, amount_paise: int | None = None) -> bytes:
+    details = upi_payment_details(sale, amount_paise=amount_paise)
+    return qr_png_bytes(details["upi_uri"])
 
 
 # --------------------------------------------------------------------------- create payment
@@ -372,17 +478,30 @@ def create_payment(sale_id: int, form, actor, idempotency_key: str, channel: str
         raise
 
 
-# --------------------------------------------------------------------------- manual confirmation
+def _utr_in_use(tenant_id: int, utr: str, *, exclude_payment_id: int | None = None) -> bool:
+    stmt = select(Payment.id).where(
+        Payment.tenant_id == tenant_id,
+        Payment.utr.is_not(None),
+        func.lower(Payment.utr) == utr.strip().lower(),
+    )
+    if exclude_payment_id is not None:
+        stmt = stmt.where(Payment.id != exclude_payment_id)
+    return db.session.scalar(stmt.limit(1)) is not None
+
+
+# --------------------------------------------------------------------------- manual confirmation (legacy request flow)
 
 @atomic_write
 def record_manual_payment(payment_id: int, form, actor) -> Payment:
+    if not has_permission("payments.manage", actor):
+        raise ForbiddenError("Your role does not allow recording payments.")
     payment = get_payment_or_404(payment_id)
     if payment.provider != "manual":
         raise ConflictError("Razorpay payments must be verified through the provider or its signed webhook; manual confirmation is not allowed.")
     if payment.status == PAYMENT_CAPTURED:
         raise ConflictError("This payment is already recorded as received.")
     if payment.status == PAYMENT_FAILED:
-        raise ConflictError("This payment attempt failed. Create a new payment instead.")
+        raise ConflictError("This payment request was closed. Reconcile the invoice from the bank statement instead.")
     validator = FormValidator(form)
     utr = validator.text("utr", "UPI / bank reference (UTR)", required=True, max_len=64)
     if utr and not UTR_RE.fullmatch(utr):
@@ -392,17 +511,334 @@ def record_manual_payment(payment_id: int, form, actor) -> Payment:
     validator.raise_if_errors()
     if payment.amount_paise <= 0:
         raise ValidationError("Invalid payment amount.")
-    duplicate = db.session.scalar(select(Payment.id).where(
-        Payment.tenant_id == payment.tenant_id, Payment.utr == utr, Payment.id != payment.id,
-        Payment.status == PAYMENT_CAPTURED,
-    ))
-    if duplicate:
+    sale = db.session.get(Sale, payment.sale_id)
+    if sale is None or sale.tenant_id != payment.tenant_id:
+        raise NotFoundError("Sale not found.")
+    if sale.status != STATUS_COMPLETED:
+        raise ConflictError("This invoice is voided and cannot be reconciled.")
+    outstanding = invoice_balance_paise(sale)
+    if outstanding <= 0:
+        raise ConflictError("This invoice is already fully paid and reconciled.")
+    if payment.amount_paise > outstanding:
+        raise ValidationError(
+            "Excess payment detected: payment request exceeds the outstanding balance.",
+            {"amount": f"Outstanding balance is {outstanding / 100:.2f}."},
+        )
+    if _utr_in_use(payment.tenant_id, utr, exclude_payment_id=payment.id):
         raise ConflictError("That UPI / bank reference is already recorded against another payment. Check your bank statement.")
-    _apply_capture(payment, method="upi_manual", vpa=(get_config(payment.tenant_id).upi_vpa if get_config(payment.tenant_id) else None), utr=utr)
+    cfg = get_config(payment.tenant_id)
+    _apply_capture(payment, method="upi_manual", vpa=(cfg.upi_vpa if cfg else None), utr=utr)
+    _close_pending_manual_requests(sale, actor, exclude_id=payment.id)
     audit.log_event(
         "payment.recorded_manually", "payment", payment.id,
         f"Recorded manual UPI payment of {payment.amount_paise / 100:.2f} INR (UTR {utr})",
         details={"sale_id": payment.sale_id, "utr": utr, "amount_paise": payment.amount_paise, "verification": "manually_confirmed_by_staff"},
+        user_id=actor.id,
+    )
+    db.session.commit()
+    return payment
+
+
+def _close_pending_manual_requests(sale: Sale, actor, *, exclude_id: int | None = None) -> int:
+    """Close stale open manual UPI requests once a bank credit is recorded.
+
+    Captured/refunded payment records are never touched; only pending manual
+    requests that would otherwise stay open forever are marked failed.
+    """
+    pending = db.session.scalars(select(Payment).where(
+        Payment.tenant_id == sale.tenant_id,
+        Payment.sale_id == sale.id,
+        Payment.provider == "manual",
+        Payment.status.in_((PAYMENT_CREATED, PAYMENT_PENDING)),
+    )).all()
+    closed = 0
+    for row in pending:
+        if exclude_id is not None and row.id == exclude_id:
+            continue
+        row.status = PAYMENT_FAILED
+        row.failure_reason = "Closed by manual UPI reconciliation."
+        closed += 1
+        audit.log_event(
+            "payment.request_closed", "payment", row.id,
+            f"Closed open manual payment request #{row.id} after reconciling {sale.invoice_no or sale.reference}",
+            details={"sale_id": sale.id, "status": PAYMENT_FAILED, "reason": "superseded_by_reconciliation"},
+            user_id=actor.id,
+        )
+    return closed
+
+
+# --------------------------------------------------------------------------- manual UPI reconciliation
+
+RECONCILIATION_FILTERS = ("open", "unpaid", "partial", "paid", "all")
+RECONCILIATION_CONFIRM_VALUES = {"1", "on", "true", "yes"}
+
+
+def reconciliation_status(sale: Sale) -> str:
+    """Derive the reconciliation state from the invoice's recorded balance."""
+    if int(sale.total_paise or 0) <= int(sale.amount_paid_paise or 0):
+        return "reconciled"
+    if int(sale.amount_paid_paise or 0) > 0:
+        return "partially_reconciled"
+    return "pending"
+
+
+def _user_display_names(user_ids) -> dict[int, str]:
+    ids = {int(uid) for uid in user_ids if uid}
+    if not ids:
+        return {}
+    rows = db.session.execute(
+        select(User.id, User.display_name, User.username).where(User.id.in_(ids))
+    ).all()
+    return {uid: (display_name or username or f"User #{uid}") for uid, display_name, username in rows}
+
+
+def _parse_filter_date(raw: str | None) -> tuple[date | None, bool]:
+    text = (raw or "").strip()
+    if not text:
+        return None, True
+    try:
+        return datetime.strptime(text, "%Y-%m-%d").date(), True
+    except ValueError:
+        return None, False
+
+
+def sale_payment_history(sale_id: int) -> list[dict]:
+    """All payment attempts/records for one invoice with staff names, newest first."""
+    sale = get_sale_for_tenant(sale_id)
+    rows = db.session.scalars(
+        select(Payment).where(Payment.tenant_id == sale.tenant_id, Payment.sale_id == sale.id)
+        .order_by(Payment.id.desc())
+    ).all()
+    names = _user_display_names([p.created_by for p in rows])
+    return [{"payment": p, "staff_name": names.get(p.created_by, "—")} for p in rows]
+
+
+def reconciliation_dashboard(
+    *, q: str = "", status: str = "open", date_from: str = "", date_to: str = "",
+    page: int = 1, per_page: int = 15,
+) -> dict:
+    """Manual UPI reconciliation dashboard data with metrics, filters and history.
+
+    All amounts come from real Sale/Payment rows; nothing here mutates an invoice.
+    """
+    tenant_id = tenancy.current_tenant_id()
+    if status not in RECONCILIATION_FILTERS:
+        status = "open"
+    term = (q or "").strip()[:160]
+    from_date, from_ok = _parse_filter_date(date_from)
+    to_date, to_ok = _parse_filter_date(date_to)
+    filter_errors: list[str] = []
+    if not from_ok:
+        filter_errors.append("The From date was not valid and was ignored.")
+    if not to_ok:
+        filter_errors.append("The To date was not valid and was ignored.")
+    if from_date and to_date and from_date > to_date:
+        filter_errors.append("The From date must be on or before the To date.")
+
+    completed = (Sale.tenant_id == tenant_id, Sale.status == STATUS_COMPLETED)
+    stmt = select(Sale).where(*completed)
+    if status == "open":
+        stmt = stmt.where(Sale.amount_paid_paise < Sale.total_paise)
+    elif status == "unpaid":
+        stmt = stmt.where(Sale.amount_paid_paise <= 0, Sale.amount_paid_paise < Sale.total_paise)
+    elif status == "partial":
+        stmt = stmt.where(Sale.amount_paid_paise > 0, Sale.amount_paid_paise < Sale.total_paise)
+    elif status == "paid":
+        stmt = stmt.where(Sale.amount_paid_paise >= Sale.total_paise)
+    if from_date:
+        stmt = stmt.where(Sale.business_date >= from_date)
+    if to_date:
+        stmt = stmt.where(Sale.business_date <= to_date)
+    if term:
+        matching_utr_sales = select(Payment.sale_id).where(
+            Payment.tenant_id == tenant_id,
+            Payment.utr.is_not(None),
+            Payment.utr.contains(term, autoescape=True),
+        )
+        stmt = stmt.where(or_(
+            Sale.invoice_no.contains(term, autoescape=True),
+            Sale.reference.contains(term, autoescape=True),
+            Sale.customer_name.contains(term, autoescape=True),
+            Sale.id.in_(matching_utr_sales),
+        ))
+    if status in ("open", "unpaid", "partial"):
+        order = (Sale.business_date.asc(), Sale.id.asc())
+    else:
+        order = (Sale.business_date.desc(), Sale.id.desc())
+    try:
+        page = max(1, min(int(page or 1), 100000))
+    except (TypeError, ValueError):
+        page = 1
+    pagination = db.paginate(stmt.order_by(*order), page=page, per_page=per_page, error_out=False)
+
+    sale_ids = [sale.id for sale in pagination.items]
+    payments_by_sale: dict[int, list[Payment]] = {}
+    if sale_ids:
+        payment_rows_ = db.session.scalars(
+            select(Payment).where(Payment.tenant_id == tenant_id, Payment.sale_id.in_(sale_ids))
+            .order_by(Payment.id.desc())
+        ).all()
+        for payment in payment_rows_:
+            payments_by_sale.setdefault(payment.sale_id, []).append(payment)
+    rows = []
+    for sale in pagination.items:
+        related = payments_by_sale.get(sale.id, [])
+        utrs = []
+        for payment in related:
+            if payment.utr and payment.utr not in utrs:
+                utrs.append(payment.utr)
+        recon_status = reconciliation_status(sale)
+        rows.append({
+            "sale": sale,
+            "invoice_no": sale.invoice_no or sale.reference,
+            "customer_name": sale.customer_name or "Walk-in customer",
+            "invoice_date": sale.business_date,
+            "total_paise": int(sale.total_paise),
+            "paid_paise": int(sale.amount_paid_paise),
+            "balance_paise": invoice_balance_paise(sale),
+            "payment_status": sale.payment_status,
+            "reconciliation_status": recon_status,
+            "reconciliation_label": RECONCILIATION_STATUS_LABELS.get(recon_status, recon_status),
+            "utrs": utrs,
+            "utr_text": ", ".join(utrs),
+        })
+
+    total_outstanding = int(db.session.scalar(
+        select(func.coalesce(func.sum(Sale.total_paise - Sale.amount_paid_paise), 0))
+        .where(*completed, Sale.amount_paid_paise < Sale.total_paise)
+    ) or 0)
+    pending_invoices = int(db.session.scalar(
+        select(func.count(Sale.id))
+        .where(*completed, Sale.amount_paid_paise <= 0, Sale.amount_paid_paise < Sale.total_paise)
+    ) or 0)
+    partially_paid = int(db.session.scalar(
+        select(func.count(Sale.id))
+        .where(*completed, Sale.amount_paid_paise > 0, Sale.amount_paid_paise < Sale.total_paise)
+    ) or 0)
+    reconciled_invoices = int(db.session.scalar(
+        select(func.count(Sale.id))
+        .where(*completed, Sale.amount_paid_paise >= Sale.total_paise)
+    ) or 0)
+    total_reconciled = int(db.session.scalar(
+        select(func.coalesce(func.sum(Payment.amount_paise - func.coalesce(Payment.amount_refunded_paise, 0)), 0))
+        .where(Payment.tenant_id == tenant_id, Payment.status.in_(CAPTURED_PAYMENT_STATUSES))
+    ) or 0)
+
+    history_payments = db.session.scalars(
+        select(Payment).where(
+            Payment.tenant_id == tenant_id, Payment.status.in_(CAPTURED_PAYMENT_STATUSES),
+        ).order_by(Payment.paid_at.desc(), Payment.id.desc()).limit(25)
+    ).all()
+    history_sale_ids = {p.sale_id for p in history_payments}
+    history_sales = {}
+    if history_sale_ids:
+        history_sales = {
+            sale.id: sale for sale in db.session.scalars(
+                select(Sale).where(Sale.tenant_id == tenant_id, Sale.id.in_(history_sale_ids))
+            ).all()
+        }
+    history_names = _user_display_names([p.created_by for p in history_payments])
+    history = [
+        {
+            "payment": p,
+            "sale": history_sales.get(p.sale_id),
+            "staff_name": history_names.get(p.created_by, "—"),
+        }
+        for p in history_payments
+    ]
+    summary = reconciliation_summary(tenant_id)
+    return {
+        "invoices": rows,
+        "pagination": pagination,
+        "filters": {
+            "q": term, "status": status, "from": (from_date.isoformat() if from_date else (date_from or "").strip()),
+            "to": (to_date.isoformat() if to_date else (date_to or "").strip()),
+        },
+        "filter_errors": filter_errors,
+        "total_outstanding_paise": total_outstanding,
+        "total_reconciled_paise": total_reconciled,
+        "pending_invoices": pending_invoices,
+        "partially_paid_invoices": partially_paid,
+        "reconciled_invoices": reconciled_invoices,
+        "history": history,
+        "exceptions": summary["exceptions"],
+        "totals": summary["totals"],
+        "captured_total": summary["captured_total"],
+        "refunded_total": summary["refunded_total"],
+        "net_captured": summary["net_captured"],
+        "pending_count": summary["pending_count"],
+    }
+
+
+@atomic_write
+def reconcile_invoice(sale_id: int, form, actor) -> Payment:
+    """Record one verified bank/UPI credit against an invoice.
+
+    Only staff with payments.manage may reconcile. The invoice is marked paid
+    only when the accumulated confirmed credits cover the full total; partial
+    credits keep it partially paid. Excess amounts and duplicate UTRs are
+    rejected before any invoice or payment row is written.
+    """
+    if not has_permission("payments.manage", actor):
+        raise ForbiddenError("Your role does not allow reconciling payments.")
+    sale = get_sale_for_tenant(sale_id)
+    tenant_id = sale.tenant_id
+    if sale.status != STATUS_COMPLETED:
+        raise ConflictError("Voided invoices cannot be reconciled.")
+    settings = BusinessSettings.get(tenant_id)
+    today = business_today(settings.timezone if settings else None)
+    validator = FormValidator(form)
+    utr = validator.text("utr", "UPI / bank reference (UTR)", required=True, max_len=64)
+    if utr and not UTR_RE.fullmatch(utr):
+        validator.errors["utr"] = "Use 6–64 letters and digits with no spaces."
+    amount = validator.money("amount", "Received amount", required=True)
+    if amount is not None and amount <= 0:
+        validator.errors.setdefault("amount", "Received amount must be greater than zero.")
+    payment_date = validator.date("payment_date", "Payment date", required=True)
+    if payment_date is not None and payment_date > today:
+        validator.errors["payment_date"] = "Payment date cannot be in the future."
+    if str(form.get("confirm_received", "")).strip().lower() not in RECONCILIATION_CONFIRM_VALUES:
+        validator.errors["confirm_received"] = (
+            "Confirm that you checked the bank / GPay statement and the credit was received."
+        )
+    outstanding = invoice_balance_paise(sale)
+    if outstanding <= 0:
+        raise ConflictError("This invoice is already fully paid and reconciled.")
+    if amount is not None and amount > 0 and amount > outstanding:
+        validator.errors["amount"] = (
+            f"Excess payment detected: received amount exceeds the outstanding balance of {outstanding / 100:.2f}."
+        )
+    validator.raise_if_errors()
+    if _utr_in_use(tenant_id, utr):
+        raise ConflictError(
+            "That UPI / bank reference is already reconciled against another payment. Check the bank statement."
+        )
+
+    cfg = get_config(tenant_id)
+    vpa = ((cfg.upi_vpa or "").strip() if cfg else "") or None
+    payment = Payment(
+        tenant_id=tenant_id, branch_id=sale.branch_id, sale_id=sale.id, provider="manual",
+        idempotency_key=f"reconcile-{uuid4().hex}"[:80], amount_paise=amount, currency="INR",
+        status=PAYMENT_CREATED, method="UPI", vpa=vpa, utr=utr, created_by=actor.id,
+    )
+    db.session.add(payment)
+    db.session.flush()
+    paid_at = datetime.combine(payment_date, time(12, 0))
+    if not _apply_capture(payment, method="UPI", vpa=vpa, utr=utr, paid_at=paid_at):
+        raise ConflictError("This payment could not be recorded as received.")
+    closed = _close_pending_manual_requests(sale, actor, exclude_id=payment.id)
+    remaining = invoice_balance_paise(sale)
+    staff_name = getattr(actor, "display_name", None) or getattr(actor, "username", None) or f"User #{actor.id}"
+    audit.log_event(
+        "payment.reconciled", "payment", payment.id,
+        f"Reconciled UPI payment of {amount / 100:.2f} INR for invoice {sale.invoice_no or sale.reference} (UTR {utr})",
+        details={
+            "sale_id": sale.id, "invoice_no": sale.invoice_no, "utr": utr, "amount_paise": amount,
+            "payment_date": payment_date.isoformat(), "outstanding_before_paise": outstanding,
+            "outstanding_after_paise": remaining, "method": "UPI", "vpa": vpa,
+            "reconciled_by_user_id": actor.id, "reconciled_by": staff_name,
+            "closed_pending_requests": closed,
+        },
         user_id=actor.id,
     )
     db.session.commit()

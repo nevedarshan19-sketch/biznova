@@ -125,7 +125,7 @@ Backups contain password hashes and business data. Keep them private. Do not ren
 - [ ] Session cookies are `HttpOnly`, `SameSite=Lax`, `Secure` in production; lifetime and idle timeout are 8 hours.
 - [ ] `PROXY_FIX_HOPS=1` on Render (for scheme/host). Also set `CLIENT_IP_HEADER=CF-Connecting-IP`: Render fronts services with Cloudflare, and Werkzeug's one-hop ProxyFix reads the rightmost `X-Forwarded-For` entry (the shared Cloudflare/Render edge) rather than the visitor. `CF-Connecting-IP` is set by Cloudflare and forwarded by Render, so rate limits and audit records use the real client IP. Do not trust arbitrary client-supplied IP headers outside loopback or a configured proxy.
 - [ ] Security headers verified: `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, `Permissions-Policy`, HSTS on HTTPS, `Cache-Control: no-store` on non-static responses.
-- [ ] **Residual CSP risk:** `script-src 'self' 'unsafe-inline'` and `style-src 'self' 'unsafe-inline'` remain because existing templates/JS use inline handlers and theme bootstrap. Jinja autoescaping and CSRF tokens are enabled, but tightening CSP to nonces/hashes is a recommended future hardening item. Do not add untrusted HTML.
+- [ ] **Strict CSP:** `Content-Security-Policy` uses `script-src 'self'; style-src 'self'` with no `unsafe-inline`. The theme bootstrap is an external synchronous script (`static/js/theme-init.js`), and templates contain no inline scripts, style attributes or event handlers. Add new JS/CSS as files under `app/static` and bind behaviour with classes/ids/`data-*` attributes. `tests/test_csp.py` guards this; do not add untrusted HTML.
 
 ### Accounts and access
 
@@ -145,9 +145,10 @@ Backups contain password hashes and business data. Keep them private. Do not ren
 ### Payments
 
 - [ ] No payment is marked captured from a browser callback alone: Razorpay checkout requires server-side HMAC signature verification; webhooks require `X-Razorpay-Signature` HMAC-SHA256 verification over the raw request body (1 MiB limit), with idempotent `payment_webhook_events` and amount/currency checks.
-- [ ] Manual UPI payments require staff confirmation with a bank UTR/reference; mark only after checking the bank statement.
+- [ ] Manual UPI reconciliation requires an authorized staff member (`payments.manage`) to check the real bank/GPay credit and record the UTR, received amount and payment date from `/payments`. Duplicate UTRs (case-insensitive per workspace) and excess payments are rejected; full, partial and multiple payments are tracked against the invoice balance; every reconciliation writes an immutable audit event (`payment.reconciled`). QR generation never marks an invoice paid, and there is no screenshot/proof upload workflow.
+- [ ] Payment screens collect no screenshots or proof files; product image upload remains separate and tenant-checked.
 - [ ] Configure the webhook URL in Razorpay (`https://<host>/webhooks/razorpay`) with a strong secret; events handled: `payment.captured`, `payment.authorized`, `payment.failed`, `refund.processed`, `refund.failed`.
-- [ ] Test in Razorpay test mode first; verify capture, duplicate webhook replay, failure, refund and partial refund before using live keys.
+- [ ] Test manual UPI QR generation + reconciliation and Razorpay test mode first; verify capture, duplicate webhook replay, failure, refund and partial refund before using live keys.
 - [ ] Unconfigured Razorpay credentials leave online initiation disabled by design; there is no simulated success path.
 
 ### Database and network

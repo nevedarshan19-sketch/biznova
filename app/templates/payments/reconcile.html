@@ -1,0 +1,76 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui with context %}
+{% block title %}Reconcile · {{ sale.invoice_no or sale.reference }}{% endblock %}
+{% block content %}
+<a class="back-link" href="/payments">{{ ui.icon('back') }}Manual reconciliation</a>
+<div class="page-heading">
+  <div>
+    <p class="eyebrow">MANUAL UPI RECONCILIATION</p>
+    <h1>Reconcile payment<span class="accent-dot">.</span></h1>
+    <p class="page-description">Enter the bank / Google Pay credit exactly as it appears in your statement. The invoice is updated only after this form is saved.</p>
+  </div>
+  <div class="heading-actions"><a class="btn btn-secondary" href="/payments/sales/{{ sale.id }}/qr">{{ ui.icon('arrow') }}UPI QR</a></div>
+</div>
+{{ ui.error_summary() }}
+<div class="two-col">
+  <section class="card form-card">
+    <div class="section-title"><span class="icon-tile">{{ ui.icon('sale') }}</span><div><h2>{{ sale.invoice_no or sale.reference }}</h2><p class="muted">{{ sale.customer_name or 'Walk-in customer' }} · {{ sale.business_date.strftime('%d %b %Y') }}</p></div></div>
+    <dl class="recon-summary">
+      <div><dt>Invoice total</dt><dd>{{ sale.total_paise|money }}</dd></div>
+      <div><dt>Already paid</dt><dd>{{ sale.amount_paid_paise|money }}</dd></div>
+      <div><dt>Outstanding balance</dt><dd class="amount">{{ balance_paise|money }}</dd></div>
+      <div><dt>Payment status</dt><dd>{{ sale.payment_status|capitalize }}</dd></div>
+    </dl>
+    {% if balance_paise <= 0 %}
+    <div class="notice notice-success"><div>{{ ui.icon('check') }}</div><div><strong>This invoice is already fully paid.</strong><p>No outstanding balance remains. Check the payment history below before recording another bank credit.</p></div></div>
+    <a class="btn btn-secondary" href="/sales/{{ sale.id }}#payments">View invoice payments</a>
+    {% else %}
+    <form method="post" action="/payments/reconcile/{{ sale.id }}" class="form-stack">{{ ui.csrf() }}
+      {{ ui.input('utr', 'UPI / bank reference (UTR)', required=true, maxlength=64, minlength=6, value=form.get('utr', ''), placeholder='e.g. 12-digit UTR / bank reference', hint='Letters and digits only, 6–64 characters. Each UTR can be reconciled once in this workspace.', autocomplete='off') }}
+      {{ ui.input('amount', 'Received amount (' ~ business.currency ~ ')', required=true, value=form.get('amount', ''), inputmode='decimal', placeholder=balance_paise|money_input, hint='Enter the exact credit received. Maximum: ' ~ (balance_paise|money) ~ '. Partial payments leave the remaining balance outstanding.', autocomplete='off') }}
+      {{ ui.input('payment_date', 'Payment date', type='date', required=true, value=form.get('payment_date', ''), max=max_date, hint='Date the credit was received in your bank / Google Pay account.') }}
+      <div class="field checkbox-field">
+        <label class="confirm-check"><input type="checkbox" name="confirm_received" value="1" required {% if form.get('confirm_received') in ['1', 'on', 'true', 'yes'] %}checked{% endif %}><span>I checked the bank / Google Pay statement and confirm this credit of {{ form.get('amount', '') or (balance_paise|money_input) }} was actually received for this invoice.</span></label>
+        {{ ui.error('confirm_received') }}
+      </div>
+      <div class="form-actions"><a class="btn btn-secondary" href="/payments">Cancel</a><button class="btn btn-primary" type="submit" data-loading-label="Reconciling…">{{ ui.icon('check') }}Reconcile Payment</button></div>
+    </form>
+    {% endif %}
+  </section>
+  <aside class="form-aside">
+    <div class="aside-callout">
+      {{ ui.icon('shield') }}
+      <h2>Before you reconcile</h2>
+      <p>Open your bank or Google Pay statement and confirm the UTR, exact amount and credit date. BizNova never marks an invoice paid from a QR scan or a customer's claim.</p>
+      <p><strong>Full payment:</strong> the invoice becomes paid.<br><strong>Partial or multiple payments:</strong> each credit is recorded separately and the outstanding balance reduces until it reaches zero.</p>
+      <p>Excess amounts above the outstanding balance are rejected, and a UTR cannot be used twice.</p>
+      <hr>
+      <h3>UPI ID</h3>
+      <p class="mono">{{ manual_config.upi_vpa if manual_config else 'Not configured' }}</p>
+    </div>
+  </aside>
+</div>
+{% if payments_history %}
+<section class="card no-print">
+  <div class="card-heading"><div><p class="eyebrow">PAYMENT HISTORY</p><h2>Recorded payments for this invoice</h2></div></div>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Recorded payments for this invoice">
+    <table class="data-table">
+      <thead><tr><th>Payment</th><th>Method</th><th class="numeric">Amount</th><th>Status</th><th>UTR / reference</th><th>Paid / recorded</th><th>Staff</th></tr></thead>
+      <tbody>
+      {% for item in payments_history %}{% set p = item.payment %}
+        <tr>
+          <td class="mono">#{{ p.id }}</td>
+          <td>{{ p.method or p.provider }}</td>
+          <td class="numeric amount">{{ p.amount_paise|money }}</td>
+          <td><span class="badge {{ 'badge-success' if p.status == 'captured' else 'badge-warning' if p.status in ['pending', 'created'] else 'badge-danger' if p.status == 'failed' else 'badge-neutral' }}">{{ p.status|replace('_', ' ') }}</span></td>
+          <td class="mono">{{ p.utr or p.provider_order_id or p.provider_payment_id or '—' }}</td>
+          <td>{{ (p.paid_at or p.created_at)|localtime }}</td>
+          <td>{{ item.staff_name }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

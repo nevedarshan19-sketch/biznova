@@ -5,16 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
   <meta name="description" content="BizNova — stock, sales, purchases and expenses for small businesses, in one clear workspace.">
-  <script>
-    (function () {
-      var preference = 'light';
-      try { preference = localStorage.getItem('biznova.theme') || 'light'; } catch (_) {}
-      if (!['light', 'dark', 'system'].includes(preference)) preference = 'light';
-      document.documentElement.dataset.themePreference = preference;
-      document.documentElement.dataset.theme = preference === 'system' ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : preference;
-      document.documentElement.classList.add('js');
-    }());
-  </script>
+  <script src="{{ url_for('static', filename='js/theme-init.js') }}"></script>
   <title>{% block title %}Overview{% endblock %} · BizNova</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
   <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>

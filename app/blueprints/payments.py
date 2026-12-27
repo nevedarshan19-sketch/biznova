@@ -1,13 +1,15 @@
+import re
 import secrets
+from urllib.parse import urlencode
 
-from flask import Blueprint, flash, g, redirect, render_template, request
+from flask import Blueprint, abort, flash, g, make_response, redirect, render_template, request
 from app.extensions import csrf
 
 from app.blueprints.common import attempt
-from app.models import PAYMENT_CAPTURED, PAYMENT_PENDING, ROLE_OWNER
-from app.services import payments, tenancy
-from app.services.errors import ServiceError
-from app.services.money import money_input
+from app.services import payments
+from app.services.clock import business_today
+from app.services.errors import ServiceError, ValidationError
+from app.services.money import MoneyError, format_money, money_input, parse_paise
 from app.services.permissions import has_permission, permission_required
 
 bp = Blueprint("payments", __name__, url_prefix="/payments")
@@ -18,16 +20,118 @@ def _can_manage_config() -> bool:
     return has_permission("settings.manage")
 
 
+def _qr_requested_amount_paise() -> int | None:
+    raw = (request.args.get("amount") or "").strip()
+    if not raw:
+        return None
+    try:
+        return parse_paise(raw, "UPI QR amount", required=True)
+    except MoneyError as exc:
+        raise ValidationError(str(exc), {"amount": str(exc)}) from exc
+
+
 @bp.get("")
+@bp.get("/reconciliation")
 @permission_required("payments.view")
 def index():
-    data = payments.reconciliation_summary()
+    data = payments.reconciliation_dashboard(
+        q=request.args.get("q", ""),
+        status=request.args.get("status", "open"),
+        date_from=request.args.get("from", ""),
+        date_to=request.args.get("to", ""),
+        page=request.args.get("page", 1, type=int) or 1,
+    )
     config = payments.get_config()
     creds = payments.active_credentials()
     return render_template(
-        "payments/list.html", data=data, config=config,
+        "payments/list.html", data=data, pagination=data["pagination"],
+        filters=data["filters"], config=config,
+        manual_config=payments.active_manual_config(),
         provider_live=bool(creds), masked_key=payments.masked_key_id(creds["key_id"] if creds else None),
     )
+
+
+@bp.get("/sales/<int(min=1,max=2147483647):sale_id>/qr")
+@permission_required("payments.view")
+def upi_qr(sale_id):
+    sale = payments.get_sale_for_tenant(sale_id)
+    details, errors = None, {}
+    try:
+        details = payments.upi_payment_details(sale, amount_paise=_qr_requested_amount_paise())
+    except ServiceError as exc:
+        errors = {"_form": exc.message, **exc.field_errors}
+    qr_png_url = qr_download_url = None
+    if details:
+        query = ""
+        if details["amount_paise"] != details["outstanding_paise"]:
+            query = "?" + urlencode({"amount": details["amount_text"]})
+        qr_png_url = f"/payments/sales/{sale.id}/qr.png{query}"
+        qr_download_url = qr_png_url + ("&" if query else "?") + "download=1"
+    return render_template(
+        "payments/qr.html", sale=sale, details=details, errors=errors,
+        qr_png_url=qr_png_url, qr_download_url=qr_download_url,
+        reconcile_url=f"/payments/reconcile/{sale.id}",
+    )
+
+
+@bp.get("/sales/<int(min=1,max=2147483647):sale_id>/qr.png")
+@permission_required("payments.view")
+def upi_qr_png(sale_id):
+    try:
+        details = payments.upi_payment_details(sale_id, amount_paise=_qr_requested_amount_paise())
+        png = payments.qr_png_bytes(details["upi_uri"])
+    except ServiceError as exc:
+        abort(exc.status_code if 400 <= exc.status_code < 600 else 400, exc.message)
+    response = make_response(png)
+    response.headers["Content-Type"] = "image/png"
+    if request.args.get("download") in {"1", "true", "yes"}:
+        safe_invoice = re.sub(r"[^A-Za-z0-9._-]", "-", details["invoice_no"])[:60] or f"sale-{sale_id}"
+        response.headers["Content-Disposition"] = f'attachment; filename="biznova-upi-qr-{safe_invoice}.png"'
+    return response
+
+
+@bp.route("/reconcile/<int(min=1,max=2147483647):sale_id>", methods=["GET", "POST"])
+@permission_required("payments.manage")
+def reconcile(sale_id):
+    sale = payments.get_sale_for_tenant(sale_id)
+    errors, status = {}, 200
+    form = {
+        "utr": "",
+        "amount": money_input(payments.invoice_balance_paise(sale)),
+        "payment_date": business_today(g.business.timezone).isoformat(),
+        "confirm_received": "",
+    }
+    if request.method == "POST":
+        payment, errors, status = attempt(lambda: payments.reconcile_invoice(sale_id, request.form, g.user))
+        if payment is not None:
+            remaining = payments.invoice_balance_paise(payments.get_sale_for_tenant(sale_id))
+            if remaining > 0:
+                flash(
+                    f"Payment reconciled for invoice {sale.invoice_no or sale.reference}. "
+                    f"Outstanding balance: {format_money(remaining, g.business.currency)}.",
+                    "success",
+                )
+            else:
+                flash(
+                    f"Payment reconciled for invoice {sale.invoice_no or sale.reference}. "
+                    "The invoice is now fully paid.",
+                    "success",
+                )
+            return redirect("/payments", code=303)
+        form = {
+            "utr": request.form.get("utr", ""),
+            "amount": request.form.get("amount", ""),
+            "payment_date": request.form.get("payment_date", ""),
+            "confirm_received": request.form.get("confirm_received", ""),
+        }
+    history = payments.sale_payment_history(sale_id)
+    return render_template(
+        "payments/reconcile.html", sale=sale, form=form, errors=errors,
+        balance_paise=payments.invoice_balance_paise(sale),
+        payments_history=history,
+        manual_config=payments.active_manual_config(),
+        max_date=business_today(g.business.timezone).isoformat(),
+    ), status
 
 
 @bp.route("/config", methods=["GET", "POST"])
@@ -43,7 +147,7 @@ def config():
         form = {k: v for k, v in request.form.items() if k not in ("key_secret", "webhook_secret")}
     else:
         form = {
-            "provider": (row.provider if row else "razorpay"),
+            "provider": (row.provider if row else "manual"),
             "key_id": (row.key_id if row else "") or "",
             "upi_vpa": (row.upi_vpa if row else "") or "",
             "payee_name": (row.payee_name if row else "") or "",

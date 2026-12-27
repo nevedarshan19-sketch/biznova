@@ -901,3 +901,40 @@ td:not(.numeric):not(.nowrap), tbody th { overflow-wrap: anywhere; min-width: 95
 .insight-highlight .status-dot { margin-top: 6px; flex: none; }
 .insight-highlight strong { display: block; font-size: 13px; }
 .insight-highlight small { color: var(--muted); display: block; margin-top: 2px; line-height: 1.45; }
+.preview-bars i:nth-child(1) { height: 34%; }
+.preview-bars i:nth-child(2) { height: 52%; }
+.preview-bars i:nth-child(3) { height: 41%; }
+.preview-bars i:nth-child(4) { height: 68%; }
+.preview-bars i:nth-child(5) { height: 57%; }
+.preview-bars i:nth-child(6) { height: 82%; }
+.preview-bars i:nth-child(7) { height: 74%; }
+.payment-collect-form { margin-top: 18px; }
+.payment-amount-input { max-width: 160px; }
+.form-card.refund-form { padding: 14px 0; border-top: 1px solid var(--line); }
+.preview-metrics { margin-top: 10px; }
+.export-form { margin-top: 14px; }
+/* Manual UPI reconciliation, QR and payment collection */
+.qr-layout { display: grid; grid-template-columns: minmax(0, 250px) minmax(0, 1fr); gap: 24px; align-items: start; }
+.qr-panel { display: grid; justify-items: center; gap: 12px; padding: 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-alt); text-align: center; }
+.qr-image { width: 220px; height: 220px; max-width: 100%; border: 1px solid var(--line); border-radius: 12px; background: #fff; padding: 10px; }
+.qr-details { display: grid; gap: 14px; min-width: 0; }
+.qr-uri { margin: 0; padding: 12px; border-radius: 8px; background: var(--surface-alt); border: 1px solid var(--line); font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+.qr-actions, .invoice-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.qr-amount-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.qr-amount-form .field { flex: 1 1 200px; margin-bottom: 0; }
+.qr-amount-form .field label { font-size: 10px; color: var(--muted); font-weight: 550; }
+.qr-amount-form .btn { min-height: 39px; }
+.recon-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px 20px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-alt); margin: 0 0 20px; }
+.recon-summary div { min-width: 0; }
+.recon-summary dt { font-size: 10px; letter-spacing: .7px; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.recon-summary dd { margin: 4px 0 0; font-weight: 620; overflow-wrap: anywhere; }
+.confirm-check { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-alt); font-size: 12px; line-height: 1.6; cursor: pointer; }
+.confirm-check input[type="checkbox"] { width: auto; min-height: 0; margin: 3px 0 0; flex: 0 0 auto; }
+.confirm-check span { flex: 1; min-width: 0; }
+.checkbox-field { margin-bottom: 18px; }
+.payment-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px 18px; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
+.payment-actions .hint { margin-top: 5px; max-width: 640px; }
+@media (max-width: 720px) {
+  .qr-layout { grid-template-columns: 1fr; }
+  .qr-panel { justify-items: center; }
+}

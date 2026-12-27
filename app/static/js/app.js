@@ -462,10 +462,28 @@
     });
   }
 
+  function setupCopyButtons() {
+    $$('[data-copy]').forEach(button => {
+      button.addEventListener('click', async () => {
+        const text = button.dataset.copy || '';
+        if (!text) return;
+        const label = button.dataset.copyLabel || 'Value';
+        try {
+          if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
+          await navigator.clipboard.writeText(text);
+          notify(`${label} copied to clipboard.`, 'success');
+        } catch (_) {
+          notify(`Could not copy automatically. Select and copy the ${label.toLowerCase()} shown on this page.`, 'info');
+        }
+      });
+    });
+  }
+
   function init() {
     if (root.dataset.initialized === 'true') return;
     root.dataset.initialized = 'true';
     applyTheme(readTheme());
+    setupCopyButtons();
     $$('[data-theme-select]').forEach(select => select.addEventListener('change', () => applyTheme(select.value, true)));
     systemTheme.addEventListener('change', () => {
       if (root.dataset.themePreference === 'system') applyTheme('system');

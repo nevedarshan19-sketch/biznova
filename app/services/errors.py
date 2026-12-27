@@ -38,6 +38,11 @@ class AuthError(ServiceError):
     code = "auth_error"
 
 
+class ForbiddenError(ServiceError):
+    status_code = 403
+    code = "forbidden"
+
+
 class FormValidator:
     """Collects field errors without raising, so forms keep every value."""
 

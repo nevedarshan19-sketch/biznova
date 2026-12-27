@@ -161,7 +161,7 @@ Entry flow: browser form → CSRF-protected Flask blueprint → service validati
 
 ### Remaining gaps / honest limitations
 
-- CSP still allows `'unsafe-inline'` for scripts/styles (existing theme bootstrap/inline handlers); nonce/hash migration not done.
+- CSP now strict (`script-src 'self'; style-src 'self'`) as of 27 December 2026; see section 10.
 - Product image storage is local disk only; `UPLOAD_STORAGE`/S3 config keys exist but no S3 adapter is implemented. The free Render blueprint has no persistent disk (uploads are ephemeral); attach a paid disk to persist them.
 - AI provider config keys are reserved and unused; insights are deterministic only.
 - Razorpay live/test-mode flows and webhooks have not been executed against a real merchant account in this environment; unit tests cover service logic and HMAC verification.
@@ -169,3 +169,12 @@ Entry flow: browser form → CSRF-protected Flask blueprint → service validati
 - Custom `.cv` domain and DNS were not configured or guessed.
 - PostgreSQL downgrade is destructive for 2.0-only data (restore-from-backup is the production rollback path).
 - Browser QA of the new 2.0 pages and Render deployment remain to be run after approval.
+
+---
+
+## 10. Post-2.0 hardening (27 December 2026)
+
+- **Signup throttling fixed (deployed in `0a69725`):** dedicated signup quota (`SIGNUP_MAX_ATTEMPTS=10` per `SIGNUP_WINDOW_SECONDS=3600`), keyed by the real client IP (`CF-Connecting-IP` on Render behind Cloudflare) instead of the shared proxy hop. Every signup POST, including successful registrations, counts. 429 responses include `Retry-After` and a human-readable wait time. Login and signup remain DB-backed sliding windows.
+- **Strict Content-Security-Policy (local change, pending approval):** removed `'unsafe-inline'` from `script-src` and `style-src`. Theme bootstrap moved to `static/js/theme-init.js`; the four inline style attributes replaced with CSS classes. Regression coverage added in `tests/test_csp.py` (public/auth pages, rendered pages and template scan).
+- **Landing copy and docs:** landing fact strip now reflects team roles, branches and audit trail instead of the old single-workspace wording; README/deployment/security docs updated for strict CSP and the current test count.
+- **Verification:** `./.venv/bin/python -m pytest -q` → **178 passed**; `node --check` passes for both static scripts. No database schema change and no production data touched.

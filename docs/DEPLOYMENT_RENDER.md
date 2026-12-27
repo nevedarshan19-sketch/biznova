@@ -13,7 +13,7 @@ Blueprint in the Render dashboard to apply it. See section 4.
 
 | Check | Result |
 | --- | --- |
-| Test suite `./.venv/bin/python -m pytest -q` | **168 passed** (155 baseline + 13 BizNova 2.0 tests) on macOS, Python 3.14.8 |
+| Test suite `./.venv/bin/python -m pytest -q` | **178 passed** on macOS, Python 3.14.8 |
 | Fresh SQLite `flask db upgrade` from empty DB | Passed; `flask db check` reports *No new upgrade operations detected.* |
 | Existing SQLite database upgrade (`deploy/biznova_demo.sqlite` copy) | Passed; legacy rows preserved, backfilled to tenant 1 / branch 1, discount allocation balances to the paisa, `PRAGMA foreign_key_check` clean |
 | SQLite downgrade to base and re-upgrade | Passed on the copied legacy DB |
@@ -55,7 +55,7 @@ Blueprint in the Render dashboard to apply it. See section 4.
 - [ ] `git status` reviewed; only intended source/docs/tests/migration files staged.
 - [ ] Confirm `.env`, `instance/`, `*.sqlite`, `artifacts/` and any backups are **not** staged or committed.
 - [ ] Confirm no hardcoded Razorpay keys, webhook secrets, `SECRET_KEY` or `CREDENTIAL_ENCRYPTION_KEY` in the diff.
-- [ ] Run full tests once more: `./.venv/bin/python -m pytest -q` → expect 168 passed.
+- [ ] Run full tests once more: `./.venv/bin/python -m pytest -q` → expect 178 passed.
 - [ ] Optionally run browser QA and review `artifacts/browser-results.json`.
 
 ### Render blueprint settings (`render.yaml`)
@@ -97,9 +97,11 @@ Blueprint in the Render dashboard to apply it. See section 4.
    - create a product with HSN, GST rate, image; confirm thumbnail on `/products` and `/products/<id>`;
    - record a purchase, then a tax-inclusive sale; confirm invoice number and tax split on the sale detail;
    - record a partial return; confirm credit note and stock restoration;
-   - visit `/gst` (GSTR-1 / GSTR-3B views), `/tally` (preview + XLSX/CSV/XML export), `/payments` and `/payments/config`, `/insights`, `/team`, `/branches`;
+   - visit `/gst` (GSTR-1 / GSTR-3B views), `/tally` (preview + XLSX/CSV/XML export), `/payments`, `/payments/reconciliation` and `/payments/config`, `/insights`, `/team`, `/branches`;
    - confirm theme is light by default, sidebar is navy, accents are emerald, pages render at mobile/desktop widths.
-5. Payment setup (if approved): enter Razorpay test keys in `/payments/config` or env, configure webhook URL + secret in Razorpay dashboard, make a test payment, confirm webhook log/status in `/payments`, test a refund, then switch to live keys only after test mode passes.
+5. Payment setup (if approved):
+   - Manual UPI: add and enable the UPI ID and payee name in `/payments/config`; open an unpaid invoice's UPI QR page (`/payments/sales/<id>/qr`), confirm the QR includes UPI ID, payee name, invoice number and exact amount, and test download/copy. After a real bank/GPay credit, reconcile it from `/payments` with the UTR, amount and payment date; confirm full/partial balances, history and that duplicate UTR/excess amounts are rejected.
+   - Razorpay (optional): enter test keys in `/payments/config` or env, configure webhook URL + secret in Razorpay dashboard, make a test payment, confirm webhook log/status in `/payments`, test a refund, then switch to live keys only after test mode passes.
 6. Image check (free tier): upload a product image and confirm the thumbnail shows on `/products` and loads via `/products/media/<id>/thumb`. Note that the free instance has no persistent disk and uploads are lost on redeploy/spin-down; after upgrading to a paid plan with a disk, restart the service and confirm the image still loads.
 7. Security checks: HTTPS redirect/HSTS present, session cookie `Secure`/`HttpOnly`/`SameSite=Lax`, login rate limiting triggers after repeated failures, cross-workspace access returns 404/403 (create a second workspace to verify), `ALLOW_SIGNUP` policy matches decision.
 8. Set up PostgreSQL backups (Render dashboard backups or scheduled `pg_dump`, see `docs/POSTGRES_BACKUP_SECURITY.md`) and test a restore into a disposable database.

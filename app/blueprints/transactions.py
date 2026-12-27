@@ -106,6 +106,7 @@ def transaction_detail(kind, transaction_id, void=False):
         sale_payments = sorted(transaction.payments, key=lambda p: p.id, reverse=True)
         extra = {
             "payment_outstanding": payment_service.outstanding_paise(transaction),
+            "payment_balance": payment_service.invoice_balance_paise(transaction),
             "provider_live": bool(payment_service.active_credentials()),
             "manual_config": payment_service.active_manual_config(),
             "idempotency_key": secrets.token_urlsafe(24),

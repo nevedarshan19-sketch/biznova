@@ -8,19 +8,27 @@ settled; it is never labelled profit.
 import csv
 import io
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import func, select
 
 from app.extensions import db
 from app.models import (
     Expense,
+    PAYMENT_CAPTURED,
+    PAYMENT_PARTIALLY_REFUNDED,
+    PAYMENT_REFUNDED,
+    Payment,
     Product,
     Purchase,
     Sale,
     SaleItem,
 )
 from app.models.transactions import STATUS_ACTIVE, STATUS_COMPLETED
+
+CAPTURED_PAYMENT_STATUSES = (
+    PAYMENT_CAPTURED, PAYMENT_PARTIALLY_REFUNDED, PAYMENT_REFUNDED,
+)
 from app.services.clock import business_today
 from app.services import tenancy
 from app.services.errors import ValidationError
@@ -443,6 +451,49 @@ def inventory_snapshot() -> list[dict]:
     return rows
 
 
+def payment_collections_summary(start: date, end: date) -> dict:
+    """Real captured payments (net of refunds) and invoice balances for reports.
+
+    ``collected_paise`` follows confirmed payment dates in the selected period;
+    invoice balance metrics are current snapshots across completed sales.
+    Manual UPI reconciliation updates these figures from stored Payment rows.
+    """
+    _validate_range(start, end)
+    tenant_id = tenancy.current_tenant_id()
+    completed_scope = (Sale.tenant_id == tenant_id, Sale.status == STATUS_COMPLETED)
+    collected = int(db.session.scalar(
+        select(func.coalesce(func.sum(
+            Payment.amount_paise - func.coalesce(Payment.amount_refunded_paise, 0)
+        ), 0)).where(
+            Payment.tenant_id == tenant_id,
+            Payment.status.in_(CAPTURED_PAYMENT_STATUSES),
+            Payment.paid_at.is_not(None),
+            Payment.paid_at >= datetime.combine(start, time.min),
+            Payment.paid_at < datetime.combine(end + timedelta(days=1), time.min),
+        )
+    ) or 0)
+    outstanding = int(db.session.scalar(
+        select(func.coalesce(func.sum(Sale.total_paise - Sale.amount_paid_paise), 0))
+        .where(*completed_scope, Sale.amount_paid_paise < Sale.total_paise)
+    ) or 0)
+    pending_invoices = int(db.session.scalar(
+        select(func.count(Sale.id)).where(
+            *completed_scope, Sale.amount_paid_paise <= 0, Sale.amount_paid_paise < Sale.total_paise,
+        )
+    ) or 0)
+    partially_paid = int(db.session.scalar(
+        select(func.count(Sale.id)).where(
+            *completed_scope, Sale.amount_paid_paise > 0, Sale.amount_paid_paise < Sale.total_paise,
+        )
+    ) or 0)
+    return {
+        "collected_paise": collected,
+        "outstanding_paise": outstanding,
+        "pending_invoices": pending_invoices,
+        "partially_paid_invoices": partially_paid,
+    }
+
+
 def dashboard_data(period: Period) -> dict:
     return {
         "period": period,
@@ -450,6 +501,7 @@ def dashboard_data(period: Period) -> dict:
         "purchases_paise": purchases_total(period.start, period.end),
         "expenses_paise": expenses_total(period.start, period.end),
         "cash_flow_paise": cash_flow(period.start, period.end),
+        "collections": payment_collections_summary(period.start, period.end),
         "sales_count": _count(
             Sale.id, Sale, "business_date", Sale.status, STATUS_COMPLETED, period.start, period.end
         ),
@@ -469,6 +521,7 @@ def report_pack(period: Period) -> dict:
         "sales": sales_summary(period.start, period.end),
         "purchases": purchases_summary(period.start, period.end),
         "expenses": expense_summary(period.start, period.end),
+        "collections": payment_collections_summary(period.start, period.end),
         "top_products": top_products(period.start, period.end, limit=10),
         "cash_flow_paise": cash_flow(period.start, period.end),
         "inventory": inventory_snapshot(),
@@ -607,6 +660,10 @@ def summary_csv_rows(period: Period, data: dict):
         ["Completed purchases", data["purchases"]["count"]],
         ["Expenses", _amount(data["expenses"]["total_paise"])],
         ["Recorded cash flow", _amount(data["cash_flow_paise"])],
+        ["Payments collected (net of refunds)", _amount(data["collections"]["collected_paise"])],
+        ["Outstanding invoice balance", _amount(data["collections"]["outstanding_paise"])],
+        ["Unpaid invoices", data["collections"]["pending_invoices"]],
+        ["Partially paid invoices", data["collections"]["partially_paid_invoices"]],
     ]
 
 

@@ -141,12 +141,12 @@ def generate_insights(today: date | None = None) -> list[dict]:
     })
 
     captured_pending = int(db.session.scalar(select(func.count(Payment.id)).where(
-        Payment.tenant_id == tenant_id, Payment.status == "pending",
+        Payment.tenant_id == tenant_id, Payment.status == "pending", Payment.provider != "manual",
     )) or 0)
     if captured_pending:
         results.append({
-            "severity": "warning", "title": f"{captured_pending} payment(s) awaiting confirmation",
-            "body": "Open the related sale to complete Razorpay checkout verification or record the manual UPI bank reference.",
-            "basis": "Payments with status pending.",
+            "severity": "warning", "title": f"{captured_pending} payment(s) awaiting provider confirmation",
+            "body": "Open the related sale to complete Razorpay checkout verification or wait for the signed webhook. Manual UPI credits are reconciled with the UTR from Payments.",
+            "basis": "Non-manual payments with status pending.",
         })
     return results[:10]
