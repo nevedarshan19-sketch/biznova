@@ -6,8 +6,9 @@ from app.blueprints.common import attempt
 from app.extensions import db
 from app.models import BusinessSettings
 from app.security_crypto import (
-    consume_recovery_code, decrypt_secret, encrypt_secret, generate_recovery_codes,
+    encrypt_secret, generate_recovery_codes,
     generate_totp_secret, provisioning_uri, qr_png_bytes, verify_totp,
+    verify_user_mfa_or_recovery,
 )
 import json
 from flask import Response, session
@@ -93,7 +94,7 @@ def save_settings():
             validator.errors["old_password"] = "Current password is incorrect."
         if not g.user.mfa_enabled:
             validator.errors["mfa_code"] = "MFA is not enabled."
-        elif not verify_totp(decrypt_secret(g.user.mfa_secret_encrypted), code):
+        elif not verify_user_mfa_or_recovery(g.user, code):
             validator.errors["mfa_code"] = "Enter a valid authenticator or recovery code."
         validator.raise_if_errors()
         g.user.mfa_enabled = False

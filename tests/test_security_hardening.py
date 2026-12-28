@@ -263,3 +263,66 @@ def test_password_change_requires_same_strength_as_signup(logged_in):
         "password": NEW_PASSWORD, "confirm_password": NEW_PASSWORD,
     })
     assert strong.status_code == 303
+
+
+def test_auth_pages_do_not_load_experience_or_3d_scripts(client):
+    for path in ("/auth/login", "/auth/signup"):
+        res = client.get(path)
+        assert res.status_code == 200
+        body = res.get_data(as_text=True)
+        assert "experience.js" not in body
+        assert "scene.js" not in body
+        assert "three.module" not in body
+
+
+def test_static_assets_cached_and_gzipped_only_for_static(client):
+    res = client.get("/static/js/vendor/three.module.min.js", headers={"Accept-Encoding": "gzip"})
+    assert res.status_code == 200
+    assert res.headers.get("Cache-Control") == "public, max-age=3600"
+    assert res.headers.get("Content-Encoding") == "gzip"
+    assert "Accept-Encoding" in (res.headers.get("Vary") or "")
+    assert int(res.headers["Content-Length"]) < 250_000
+
+    # Dynamic HTML must stay no-store and uncompressed (BREACH protection).
+    login = client.get("/auth/login", headers={"Accept-Encoding": "gzip"})
+    assert login.status_code == 200
+    assert login.headers.get("Cache-Control") == "no-store"
+    assert "Content-Encoding" not in login.headers
+
+
+def test_mfa_disable_accepts_recovery_code(app, logged_in, owner):
+    from app.security_crypto import encrypt_secret, generate_recovery_codes, generate_totp_secret
+    plain_codes, hashed_codes = generate_recovery_codes(count=2)
+    with app.app_context():
+        user = db.session.get(User, owner)
+        user.mfa_enabled = True
+        user.mfa_secret_encrypted = encrypt_secret(generate_totp_secret())
+        user.recovery_codes_hash = json.dumps(hashed_codes)
+        db.session.commit()
+
+    bad = logged_in.post("/settings", data={
+        "action": "mfa_disable", "old_password": PASSWORD, "mfa_code": "000000",
+    })
+    assert bad.status_code == 422
+
+    ok = logged_in.post("/settings", data={
+        "action": "mfa_disable", "old_password": PASSWORD, "mfa_code": plain_codes[0],
+    })
+    assert ok.status_code == 303
+    with app.app_context():
+        assert db.session.get(User, owner).mfa_enabled is False
+
+
+def test_gst_hsn_csv_neutralizes_formula_injection(logged_in, monkeypatch):
+    from app.services import gst_reports
+    monkeypatch.setattr(gst_reports, "gstr1_data", lambda _s, _e: {
+        "hsn": [{
+            "hsn": "=1+1", "gst_rate": 18, "uqc": "@SUM(A1)", "quantity": 1,
+            "taxable_value": 10000, "cgst": 900, "sgst": 900, "igst": 0, "total_value": 11800,
+        }]
+    })
+    res = logged_in.get("/gst/export/hsn.csv?period=today")
+    assert res.status_code == 200
+    text = res.get_data(as_text=True)
+    assert "'=1+1" in text
+    assert "'@SUM(A1)" in text

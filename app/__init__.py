@@ -198,6 +198,34 @@ def create_app(config_name=None, test_config=None):
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
         if request.endpoint != "static":
             response.headers["Cache-Control"] = "no-store"
+        elif response.status_code == 200:
+            # Static assets are public and version-free: cache briefly with ETag
+            # revalidation so repeat navigations avoid redundant downloads.
+            response.headers["Cache-Control"] = "public, max-age=3600"
+            if (
+                "Content-Encoding" not in response.headers
+                and "Content-Range" not in response.headers
+                and response.mimetype in {"text/css", "text/javascript", "application/javascript", "image/svg+xml"}
+                and "gzip" in (request.headers.get("Accept-Encoding") or "").lower()
+            ):
+                # Only compress public static assets (never dynamic HTML/JSON
+                # containing CSRF tokens or tenant data, avoiding BREACH).
+                raw_len = response.content_length
+                if raw_len is None or (1024 <= raw_len <= 2 * 1024 * 1024):
+                    import gzip
+                    response.direct_passthrough = False
+                    body = response.get_data()
+                    if 1024 <= len(body) <= 2 * 1024 * 1024:
+                        compressed = gzip.compress(body, compresslevel=5)
+                        if len(compressed) < len(body):
+                            response.set_data(compressed)
+                            response.headers["Content-Encoding"] = "gzip"
+                            response.headers["Content-Length"] = str(len(compressed))
+                            vary = response.headers.get("Vary")
+                            if vary and "accept-encoding" not in vary.lower():
+                                response.headers["Vary"] = f"{vary}, Accept-Encoding"
+                            elif not vary:
+                                response.headers["Vary"] = "Accept-Encoding"
         from uuid import uuid4
         duration_ms = round((time.monotonic() - getattr(g, "started", time.monotonic())) * 1000, 2)
         response.headers["X-Request-Id"] = getattr(g, "request_id", None) or uuid4().hex[:12]
@@ -211,4 +239,7 @@ def create_app(config_name=None, test_config=None):
     from app.cli import register_cli
     register_cli(app)
     app.logger.setLevel(logging.INFO)
+    if app.logger.handlers:
+        # Avoid duplicate log lines when both Flask's handler and root logger emit.
+        app.logger.propagate = False
     return app

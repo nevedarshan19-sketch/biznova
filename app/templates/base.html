@@ -10,7 +10,9 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/immersive.css') }}">
   <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+  {% if not (request.endpoint or '').startswith('auth.') %}
   <script type="module" src="{{ url_for('static', filename='js/experience.js') }}"></script>
+  {% endif %}
   {% block head %}{% endblock %}
 </head>
 {% import '_ui.html' as ui with context %}

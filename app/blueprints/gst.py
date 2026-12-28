@@ -1,12 +1,9 @@
-import csv
-import io
 import json
-from datetime import date
 
-from flask import Blueprint, Response, g, render_template, request
+from flask import Blueprint, Response, render_template, request
 
 from app.blueprints.common import period_from_request
-from app.services import gst_reports
+from app.services import gst_reports, reports
 from app.services.permissions import permission_required
 
 bp = Blueprint("gst", __name__, url_prefix="/gst")
@@ -61,11 +58,11 @@ def export_json(kind):
 def export_hsn_csv():
     period = period_from_request()
     rows = gst_reports.gstr1_data(period.start, period.end)["hsn"]
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow(["HSN", "GST rate %", "UQC", "Quantity", "Taxable value (paise)", "CGST (paise)", "SGST (paise)", "IGST (paise)", "Total (paise)"])
-    for row in rows:
-        writer.writerow([row["hsn"], row["gst_rate"], row["uqc"], row["quantity"], row["taxable_value"], row["cgst"], row["sgst"], row["igst"], row["total_value"]])
-    return Response(output.getvalue(), content_type="text/csv; charset=utf-8", headers={
+    headers = ["HSN", "GST rate %", "UQC", "Quantity", "Taxable value (paise)", "CGST (paise)", "SGST (paise)", "IGST (paise)", "Total (paise)"]
+    body = reports.csv_bytes(headers, [
+        [row["hsn"], row["gst_rate"], row["uqc"], row["quantity"], row["taxable_value"], row["cgst"], row["sgst"], row["igst"], row["total_value"]]
+        for row in rows
+    ])
+    return Response(body, content_type="text/csv; charset=utf-8", headers={
         "Content-Disposition": f'attachment; filename="biznova-hsn-{period.start}-to-{period.end}.csv"'
     })

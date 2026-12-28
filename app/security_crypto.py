@@ -113,6 +113,24 @@ def consume_recovery_code(code: str, hashed_codes: list[str]) -> tuple[bool, lis
     return False, remaining
 
 
+def verify_user_mfa_or_recovery(user, code: str) -> bool:
+    """Verify a TOTP code or consume one stored single-use recovery code."""
+    import json
+    secret = decrypt_secret(user.mfa_secret_encrypted)
+    if secret and verify_totp(secret, code):
+        return True
+    if code and user.recovery_codes_hash:
+        try:
+            hashes = json.loads(user.recovery_codes_hash)
+        except Exception:
+            return False
+        ok, remaining = consume_recovery_code(code, hashes)
+        if ok:
+            user.recovery_codes_hash = json.dumps(remaining)
+            return True
+    return False
+
+
 # --- Authenticated encryption for provider credentials / MFA secrets ---
 import base64
 import hashlib

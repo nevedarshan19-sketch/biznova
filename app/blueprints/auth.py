@@ -12,8 +12,7 @@ from app.security import (
     reserve_attempt, safe_next_url, start_session,
 )
 from app.security_crypto import (
-    consume_recovery_code, decrypt_secret, hash_password, needs_rehash,
-    verify_password, verify_totp,
+    hash_password, needs_rehash, verify_password, verify_user_mfa_or_recovery,
 )
 from app.services import tenancy, team
 
@@ -30,20 +29,7 @@ def _dummy_verify_hash() -> str:
 
 
 def _valid_mfa(user, code: str) -> bool:
-    import json
-    secret = decrypt_secret(user.mfa_secret_encrypted)
-    if secret and verify_totp(secret, code):
-        return True
-    if code and user.recovery_codes_hash:
-        try:
-            hashes = json.loads(user.recovery_codes_hash)
-        except Exception:
-            return False
-        ok, remaining = consume_recovery_code(code, hashes)
-        if ok:
-            user.recovery_codes_hash = json.dumps(remaining)
-            return True
-    return False
+    return verify_user_mfa_or_recovery(user, code)
 
 
 def _finish_login(user, *, clear_failures=True):
