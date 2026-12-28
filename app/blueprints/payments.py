@@ -30,6 +30,22 @@ def _qr_requested_amount_paise() -> int | None:
         raise ValidationError(str(exc), {"amount": str(exc)}) from exc
 
 
+@bp.get("/vault")
+@permission_required("payments.view")
+def vault_data():
+    from flask import jsonify
+    from app.services import vault as vault_service
+    try:
+        payload = vault_service.vault_summary(
+            period_key=request.args.get("period", "30d"),
+            date_from=request.args.get("from"),
+            date_to=request.args.get("to"),
+        )
+    except ServiceError as exc:
+        return jsonify({"ok": False, "message": exc.message}), exc.status_code
+    return jsonify({"ok": True, **payload}), 200
+
+
 @bp.get("")
 @bp.get("/reconciliation")
 @permission_required("payments.view")

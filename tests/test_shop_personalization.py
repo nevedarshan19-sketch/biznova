@@ -50,7 +50,7 @@ def test_signup_redirects_to_onboarding_and_skip_works(app, client):
     dash_html = dash.get_data(as_text=True)
     assert "Welcome back to Sharma General Stores" in dash_html
     assert "Set up my shop" in dash_html
-    assert "3D Indian Rupee Money Counter" in dash_html
+    assert "Live 3D Digital Money Vault" in dash_html
 
     # Skip onboarding hides the prompt
     skip = client.post("/shop/onboarding/skip", follow_redirects=True)

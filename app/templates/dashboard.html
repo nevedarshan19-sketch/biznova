@@ -2,7 +2,9 @@
 {% import '_ui.html' as ui with context %}
 {% block title %}Overview{% endblock %}
 {% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/vault.css') }}">
 <script src="{{ url_for('static', filename='js/shop-showcase.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/money-vault.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/money-counter.js') }}" defer></script>
 {% endblock %}
 {% block content %}
@@ -157,60 +159,181 @@
 <div class="notice notice-info"><div>{{ ui.icon('sale') }}</div><div><strong>Payments collected this period: {{ data.collections.collected_paise|money }}</strong><p>Net of refunds. Current outstanding invoice balance: <strong>{{ data.collections.outstanding_paise|money }}</strong> across {{ data.collections.pending_invoices }} unpaid and {{ data.collections.partially_paid_invoices }} partially paid invoice{{ '' if data.collections.partially_paid_invoices == 1 else 's' }}. <a href="/payments">Open manual reconciliation</a></p></div></div>
 <p class="context-note">{{ ui.icon('info') }}Cash flow is not profit. Recorded transactions are assumed settled; voided records are excluded.</p>
 
-{# 3D Indian Rupee Money Counter Widget #}
-<section class="money-counter-card no-print" data-money-counter aria-labelledby="mc-title">
-  <div class="mc-head">
+{# Live 3D Digital Money Vault (verified online receipts ONLY — never physical cash) #}
+{% if vault %}
+<section class="vault-card no-print" id="money-vault" data-money-vault data-vault-state='{{ vault|tojson }}' aria-labelledby="vault-title">
+  <div class="vault-head">
     <div>
-      <p class="eyebrow eyebrow-mint">INDIA-FIRST CASH TILL</p>
-      <h2 id="mc-title">3D Indian Rupee Money Counter</h2>
-      <p>Enter note counts for ₹500, ₹200, ₹100, ₹50, ₹20 and ₹10 to tally your counter cash with exact en-IN formatting.</p>
+      <p class="eyebrow eyebrow-mint">VERIFIED ONLINE RECEIPTS · MAX 100 NOTES / BUNDLE</p>
+      <h2 id="vault-title">Live 3D Digital Money Vault</h2>
+      <p class="vault-subtitle">Visualizing your verified online &amp; reconciled UPI payments as separate Indian currency bundles. Online receipts are tracked separately from physical cash in hand.</p>
     </div>
-    <div class="mc-actions">
-      <button type="button" class="btn btn-primary btn-small js-only" data-mc-count>Count cash</button>
-      <button type="button" class="btn btn-secondary btn-small js-only" data-mc-reset>Reset</button>
+    <div class="vault-head-controls">
+      <span class="vault-live-pill"><span class="vault-live-dot" aria-hidden="true"></span><span data-vk-period-label>{{ vault.period.label }}</span></span>
+      <button type="button" class="vault-btn js-only" data-vault-refresh>Refresh</button>
+      <button type="button" class="vault-btn js-only" data-vault-fullscreen>Fullscreen</button>
     </div>
   </div>
-  <div class="mc-body">
-    <div class="mc-rows">
-      {% for denom in [500, 200, 100, 50, 20, 10] %}
-      <div class="mc-row">
-        <div class="mc-note-chip mc-note-{{ denom }}">₹{{ denom }}</div>
-        <div class="mc-row-controls">
-          <div class="mc-input-line">
-            <label class="sr-only" for="mc-{{ denom }}">Count of ₹{{ denom }} notes</label>
-            <input id="mc-{{ denom }}" type="number" min="0" max="100000" step="1" value="0" data-mc-input="{{ denom }}">
-            <button type="button" class="mc-bump js-only" data-mc-denom="{{ denom }}" data-mc-bump="1">+1</button>
-            <button type="button" class="mc-bump js-only" data-mc-denom="{{ denom }}" data-mc-bump="10">+10</button>
-          </div>
-          <span class="mc-subtotal" data-mc-sub="{{ denom }}">0 × ₹{{ denom }} = ₹0</span>
-        </div>
+
+  <div class="vault-toast" data-vault-toast role="status" aria-live="polite" hidden></div>
+
+  <div class="vault-kpis" aria-label="Digital Money Vault summary">
+    <div class="vault-kpi is-primary">
+      <small>Total online received</small>
+      <strong data-vk-total>{{ vault.total_received_formatted }}</strong>
+      <span>Net of refunds</span>
+    </div>
+    <div class="vault-kpi">
+      <small>Successful transactions</small>
+      <strong data-vk-txns>{{ vault.total_transactions }}</strong>
+      <span>Verified payments only</span>
+    </div>
+    <div class="vault-kpi">
+      <small>Today’s collections</small>
+      <strong data-vk-today>{{ vault.today_collections_formatted }}</strong>
+      <span data-vk-today-txns>{{ vault.today_transactions }} verified today</span>
+    </div>
+    <div class="vault-kpi">
+      <small>Visual notes in vault</small>
+      <strong data-vk-notes>{{ vault.total_notes }}</strong>
+      <span data-vk-bundles>{{ vault.total_bundles }} bundle{{ '' if vault.total_bundles == 1 else 's' }} (max 100/bundle)</span>
+    </div>
+  </div>
+
+  <div class="vault-filters" role="group" aria-label="Money Vault date filter">
+    {% for opt in vault.period.options %}
+    <button type="button" class="vault-period-btn js-only {% if opt.key == vault.period.key %}is-active{% endif %}" data-vault-period="{{ opt.key }}">{{ opt.label }}</button>
+    {% endfor %}
+    <form class="vault-custom-range" data-vault-custom {% if vault.period.key != 'custom' %}hidden{% endif %}>
+      <label class="sr-only" for="vault-from">Start date</label>
+      <input id="vault-from" type="date" name="from" value="{{ vault.period.from }}" required>
+      <label class="sr-only" for="vault-to">End date</label>
+      <input id="vault-to" type="date" name="to" value="{{ vault.period.to }}" required>
+      <button type="submit" class="vault-btn">Apply</button>
+    </form>
+  </div>
+
+  <div class="vault-stage" data-vault-stage role="img" aria-label="Interactive 3D view of six Indian rupee note denomination vaults: ₹500, ₹200, ₹100, ₹50, ₹20 and ₹10">
+    <div class="vault-stage-fallback" aria-hidden="true">
+      {% for d in vault.denominations %}
+      <div class="vault-fb-col">
+        <div class="vault-fb-stack vault-denom-{{ d.denomination }}" data-vfb="{{ d.denomination }}">{{ d.total_notes }}</div>
+        <span>{{ d.label }}</span>
       </div>
       {% endfor %}
     </div>
-    <div class="mc-machine" data-mc-machine>
-      <div class="mc-display">
-        <small>Live counted total (INR)</small>
-        <p class="mc-total" data-mc-total>₹0</p>
-        <div class="mc-meta"><span data-mc-notes>0 notes</span> <span data-mc-units></span></div>
+    <div class="vault-stage-hint">Drag to rotate · scroll to zoom · click any bundle to inspect</div>
+  </div>
+
+  <div class="vault-denom-grid" data-vault-denom-grid role="list" aria-label="Denomination vaults">
+    {% for d in vault.denominations %}
+    <button type="button" class="vault-denom-card {% if loop.first %}is-selected{% endif %}" data-vault-denom="{{ d.denomination }}" role="listitem">
+      <div class="vault-denom-top">
+        <span class="vault-note-pill vault-denom-{{ d.denomination }}">{{ d.label }}</span>
+        <span class="vault-bundle-count" data-vd-bundles>{{ d.bundle_count }} bundle{{ '' if d.bundle_count == 1 else 's' }}</span>
       </div>
-      <div class="mc-stacks-stage" aria-hidden="true">
+      <strong class="vault-denom-value" data-vd-value>{{ d.value_formatted }}</strong>
+      <span class="vault-denom-notes" data-vd-notes>{{ d.total_notes }} note{{ '' if d.total_notes == 1 else 's' }}</span>
+      <div class="vault-bundle-mini-list" data-vd-mini>
+        {% for b in d.bundles[:3] %}
+        <span>Bundle {{ b.bundle_no }}: {{ b.notes }} note{{ '' if b.notes == 1 else 's' }}</span>
+        {% endfor %}
+        {% if d.bundles|length > 3 %}<span>+{{ d.bundles|length - 3 }} more</span>{% endif %}
+      </div>
+    </button>
+    {% endfor %}
+  </div>
+
+  <div class="vault-inspector" data-vault-inspector>
+    <div class="vault-inspector-head">
+      <h3 data-vi-title>₹500 Vault · Stone Grey</h3>
+      <span class="muted" data-vi-summary>Select any denomination above to inspect bundles and contributing payments.</span>
+    </div>
+    <div class="vault-bundle-pills" data-vi-bundles></div>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Transactions contributing to selected denomination">
+      <table class="vault-contrib-table">
+        <thead>
+          <tr>
+            <th scope="col">Invoice</th>
+            <th scope="col">Customer &amp; Method</th>
+            <th scope="col">Notes added</th>
+            <th scope="col">Value</th>
+            <th scope="col">Verified at</th>
+          </tr>
+        </thead>
+        <tbody data-vi-contribs></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="vault-footer">
+    <div>
+      <strong>Last transaction:</strong> <span data-vk-last-tx>{% if vault.last_transaction %}{{ vault.last_transaction.net_formatted }} · {{ vault.last_transaction.invoice_no }} ({{ vault.last_transaction.paid_at_label }}){% else %}No verified online payments in this range yet{% endif %}</span>
+    </div>
+    <div>
+      <strong>Last updated:</strong> <span data-vk-last-updated>{{ vault.last_updated or 'No receipts yet' }}</span>
+    </div>
+    <div data-vk-remainder-wrap {% if not vault.remainder_paise %}hidden{% endif %}>
+      <span class="vault-remainder-chip">Unallocated remainder (&lt; ₹10 / paise): <span data-vk-remainder>{{ vault.remainder_formatted }}</span></span>
+    </div>
+    <span class="vault-reconciled-chip">{% if vault.reconciled %}✓ Reconciled to exact paise{% else %}Check totals{% endif %}</span>
+  </div>
+  <p class="vault-disclaimer">Illustrative visual representation of verified digital/online receipts — not physical cash and not genuine banknote artwork. Failed, pending, voided and refunded amounts are excluded.</p>
+
+  <details class="vault-cash-tally" data-money-counter>
+    <summary>Manual physical cash drawer counter (separate from online vault)</summary>
+    <div class="mc-head">
+      <div>
+        <h3 id="mc-title">Indian Rupee Cash Till Counter</h3>
+        <p>Count physical notes in your drawer (₹500, ₹200, ₹100, ₹50, ₹20, ₹10). Does not modify online vault totals.</p>
+      </div>
+      <div class="mc-actions">
+        <button type="button" class="btn btn-primary btn-small js-only" data-mc-count>Count cash</button>
+        <button type="button" class="btn btn-secondary btn-small js-only" data-mc-reset>Reset</button>
+      </div>
+    </div>
+    <div class="mc-body">
+      <div class="mc-rows">
         {% for denom in [500, 200, 100, 50, 20, 10] %}
-        <div class="mc-stack-col">
-          <div class="mc-stack-bar mc-note-{{ denom }}" data-mc-stack="{{ denom }}"></div>
-          <span>₹{{ denom }}</span>
+        <div class="mc-row">
+          <div class="mc-note-chip mc-note-{{ denom }}">₹{{ denom }}</div>
+          <div class="mc-row-controls">
+            <div class="mc-input-line">
+              <label class="sr-only" for="mc-{{ denom }}">Count of ₹{{ denom }} notes</label>
+              <input id="mc-{{ denom }}" type="number" min="0" max="100000" step="1" value="0" data-mc-input="{{ denom }}">
+              <button type="button" class="mc-bump js-only" data-mc-denom="{{ denom }}" data-mc-bump="1">+1</button>
+              <button type="button" class="mc-bump js-only" data-mc-denom="{{ denom }}" data-mc-bump="10">+10</button>
+            </div>
+            <span class="mc-subtotal" data-mc-sub="{{ denom }}">0 × ₹{{ denom }} = ₹0</span>
+          </div>
         </div>
         {% endfor %}
       </div>
-      {% if can('settings.manage') %}
-      <div class="mc-actions">
-        <button type="button" class="btn btn-secondary btn-small js-only" data-mc-save-cash="/shop/profile" data-csrf="{{ csrf_token() }}" data-business-name="{{ business.business_name }}">Save as Cash in hand</button>
-        <span class="mc-meta" data-mc-save-status role="status" aria-live="polite"></span>
+      <div class="mc-machine" data-mc-machine>
+        <div class="mc-display">
+          <small>Physical cash counted (INR)</small>
+          <p class="mc-total" data-mc-total>₹0</p>
+          <div class="mc-meta"><span data-mc-notes>0 notes</span> <span data-mc-units></span></div>
+        </div>
+        <div class="mc-stacks-stage" aria-hidden="true">
+          {% for denom in [500, 200, 100, 50, 20, 10] %}
+          <div class="mc-stack-col">
+            <div class="mc-stack-bar mc-note-{{ denom }}" data-mc-stack="{{ denom }}"></div>
+            <span>₹{{ denom }}</span>
+          </div>
+          {% endfor %}
+        </div>
+        {% if can('settings.manage') %}
+        <div class="mc-actions">
+          <button type="button" class="btn btn-secondary btn-small js-only" data-mc-save-cash="/shop/profile" data-csrf="{{ csrf_token() }}" data-business-name="{{ business.business_name }}">Save as Cash in hand</button>
+          <span class="mc-meta" data-mc-save-status role="status" aria-live="polite"></span>
+        </div>
+        {% endif %}
       </div>
-      {% endif %}
     </div>
-  </div>
-  <p class="mc-disclaimer">Illustrative color-coded note stacks only — not genuine currency artwork and not intended for printing.</p>
+  </details>
 </section>
+{% endif %}
 
 {# 3D Revenue Cockpit (preserved real-data daily sales bars) #}
 {% set trend_high = data.trend|map(attribute='value_paise')|max if data.trend else 0 %}

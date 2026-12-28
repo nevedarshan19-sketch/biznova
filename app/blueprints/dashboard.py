@@ -19,10 +19,19 @@ def index():
         from app.services import insights
         highlights = insights.generate_insights()[:3]
     shop = shop_media.shop_profile()
+    vault = None
+    if has_permission("payments.view"):
+        from app.services import vault as vault_service
+        vault = vault_service.vault_summary(
+            period_key=period.key,
+            date_from=period.start.isoformat(),
+            date_to=period.end.isoformat(),
+        )
     return render_template(
         "dashboard.html",
         data=dashboard_data(period),
         period=period,
         highlights=highlights,
         shop=shop,
+        vault=vault,
     )

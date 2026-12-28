@@ -165,7 +165,9 @@ def build_purchase_vouchers(start, end, mappings) -> list[dict]:
 
 
 def build_receipt_vouchers(start, end, mappings) -> list[dict]:
+    from app.services.clock import utc_to_local
     tenant_id = tenancy.current_tenant_id()
+    settings = BusinessSettings.get(tenant_id)
     payments = db.session.scalars(select(Payment).where(
         Payment.tenant_id == tenant_id,
         Payment.status.in_(("captured", "partially_refunded", "refunded")),
@@ -174,7 +176,8 @@ def build_receipt_vouchers(start, end, mappings) -> list[dict]:
     bank_default = mapped_ledger(mappings, "ledger", "bank", "Bank Account")
     vouchers = []
     for payment in payments:
-        paid_on = payment.paid_at.date() if payment.paid_at else None
+        local_paid = utc_to_local(payment.paid_at, settings.timezone) if payment.paid_at else None
+        paid_on = local_paid.date() if local_paid else (payment.paid_at.date() if payment.paid_at else None)
         if not paid_on or not (start <= paid_on <= end):
             continue
         sale = db.session.get(Sale, payment.sale_id)
