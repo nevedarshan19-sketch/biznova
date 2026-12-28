@@ -205,18 +205,25 @@ def upload_image(product_id):
     return redirect(f"/products/{product.id}#images", code=303)
 
 
+def _private_image_response(path):
+    """Authenticated tenant media: support ETag revalidation; the app's
+    after_request hook forces ``Cache-Control: no-store`` so shared caches
+    never store another workspace's files."""
+    return send_file(path, mimetype="image/jpeg", conditional=True, etag=True)
+
+
 @bp.get("/media/<int(min=1,max=2147483647):image_id>")
 @permission_required("catalog.view")
 def media(image_id):
     image = product_images.get_image_or_404(image_id)
-    return send_file(product_images.image_file(image), mimetype="image/jpeg", max_age=3600)
+    return _private_image_response(product_images.image_file(image))
 
 
 @bp.get("/media/<int(min=1,max=2147483647):image_id>/thumb")
 @permission_required("catalog.view")
 def media_thumb(image_id):
     image = product_images.get_image_or_404(image_id)
-    return send_file(product_images.image_file(image, thumb=True), mimetype="image/jpeg", max_age=3600)
+    return _private_image_response(product_images.image_file(image, thumb=True))
 
 
 @bp.post("/<int(min=1,max=2147483647):product_id>/images/<int(min=1,max=2147483647):image_id>/delete")

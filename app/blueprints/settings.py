@@ -102,11 +102,14 @@ def save_settings():
         session.pop("mfa_new_recovery_codes", None)
         log_event("mfa.disabled", "user", g.user.id, "Multi-factor authentication disabled", user_id=g.user.id)
     elif action == "password":
+        from app.services.team import strong_password
         password = request.form.get("password", "")
         if not g.user.check_password(request.form.get("old_password", "")[:1024]):
             validator.errors["old_password"] = "Current password is incorrect."
-        if not 12 <= len(password) <= 128:
-            validator.errors["password"] = "Use between 12 and 128 characters."
+        if not strong_password(password):
+            validator.errors["password"] = (
+                "Use 12–128 characters with upper, lower, digit and symbol."
+            )
         if password != request.form.get("confirm_password"):
             validator.errors["confirm_password"] = "Passwords do not match."
         validator.raise_if_errors()

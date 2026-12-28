@@ -8,3 +8,7 @@ __pycache__/
 htmlcov/
 .DS_Store
 artifacts/
+deploy/*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm

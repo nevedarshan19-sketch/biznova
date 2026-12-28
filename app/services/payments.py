@@ -289,8 +289,13 @@ def _recompute_sale_payment(sale: Sale) -> None:
 
 
 def _apply_capture(payment: Payment, *, method: str | None = None, vpa: str | None = None, utr: str | None = None, provider_payment_id: str | None = None, provider_txn_id: str | None = None, paid_at: datetime | None = None) -> bool:
-    """Mark a payment captured once and update the invoice paid amount."""
-    if payment.status == PAYMENT_CAPTURED:
+    """Mark a payment captured once and update the invoice paid amount.
+
+    Captured, partially refunded and fully refunded payments are terminal:
+    replaying a capture webhook or checkout verification must never restore
+    the invoice's paid amount or erase refund state.
+    """
+    if payment.status in CAPTURED_PAYMENT_STATUSES:
         return False
     sale = db.session.get(Sale, payment.sale_id)
     if sale is None:
@@ -387,6 +392,8 @@ def upi_qr_png(sale: Sale | int, *, amount_paise: int | None = None) -> bytes:
 
 @atomic_write
 def create_payment(sale_id: int, form, actor, idempotency_key: str, channel: str = "upi") -> tuple[Payment, bool]:
+    if not has_permission("payments.manage", actor):
+        raise ForbiddenError("Your role does not allow creating payment requests.")
     sale = get_sale_for_tenant(sale_id)
     tenant_id = sale.tenant_id
     validator = FormValidator(form)
@@ -848,11 +855,15 @@ def reconcile_invoice(sale_id: int, form, actor) -> Payment:
 # --------------------------------------------------------------------------- Razorpay checkout verification
 
 def verify_checkout_payment(payment_id: int, form, actor) -> Payment:
+    if not has_permission("payments.manage", actor):
+        raise ForbiddenError("Your role does not allow verifying payments.")
     payment = get_payment_or_404(payment_id)
     if payment.provider != "razorpay":
         raise ConflictError("This is not a Razorpay payment.")
     if payment.status == PAYMENT_CAPTURED:
         return payment
+    if payment.status in CAPTURED_PAYMENT_STATUSES:
+        raise ConflictError("This payment was refunded and cannot be captured again.")
     creds = active_credentials(payment.tenant_id)
     if not creds or creds["provider"] != "razorpay":
         raise PaymentNotConfigured("Razorpay is not configured for this workspace.")
@@ -883,7 +894,7 @@ def verify_checkout_payment(payment_id: int, form, actor) -> Payment:
     @atomic_write
     def _finalize():
         current = get_payment_or_404(payment_id)
-        if current.status == PAYMENT_CAPTURED:
+        if current.status in CAPTURED_PAYMENT_STATUSES:
             db.session.commit()
             return current
         acquirer = entity.get("acquirer_data") if isinstance(entity.get("acquirer_data"), dict) else {}
@@ -951,6 +962,8 @@ def _apply_refund(refund: Refund) -> bool:
 
 @atomic_write
 def initiate_refund(payment_id: int, form, actor, idempotency_key: str, sales_return_id: int | None = None) -> tuple[Refund, bool]:
+    if not has_permission("payments.refund", actor):
+        raise ForbiddenError("Your role does not allow refunding payments.")
     payment = get_payment_or_404(payment_id)
     validator = FormValidator(form)
     amount = validator.money("amount", "Refund amount", required=True)
@@ -1041,16 +1054,24 @@ def initiate_refund(payment_id: int, form, actor, idempotency_key: str, sales_re
 
 # --------------------------------------------------------------------------- webhooks
 
-def _webhook_secrets() -> list[str]:
+def _webhook_secrets(tenant_id: int | None = None) -> list[str]:
+    """Secrets allowed to sign events for one tenant (or all when unknown).
+
+    A tenant's own Razorpay webhook secret can only authenticate events that
+    reference that tenant's payment or refund. The deployment-level env secret
+    remains a platform-wide trust root.
+    """
     secrets = []
     env_secret = (current_app.config.get("RAZORPAY_WEBHOOK_SECRET") or "").strip()
     if env_secret:
         secrets.append(env_secret)
-    rows = db.session.scalars(select(PaymentConfig).where(
+    query = select(PaymentConfig).where(
         PaymentConfig.provider == "razorpay", PaymentConfig.is_enabled.is_(True),
         PaymentConfig.webhook_secret_encrypted.is_not(None),
-    )).all()
-    for row in rows:
+    )
+    if tenant_id is not None:
+        query = query.where(PaymentConfig.tenant_id == tenant_id)
+    for row in db.session.scalars(query).all():
         secret = decrypt_secret(row.webhook_secret_encrypted)
         if secret and secret not in secrets:
             secrets.append(secret)
@@ -1064,24 +1085,92 @@ def _signature_valid(raw_body: bytes, signature: str, secret: str) -> bool:
     return hmac.compare_digest(expected, signature.strip().lower())
 
 
-@atomic_write
+def _webhook_referenced_tenant(payload: dict) -> int | None:
+    """Resolve which tenant owns the payment/refund named in an unverified payload.
+
+    Only used to pick which webhook secret must validate the signature; no
+    payment state is changed before the HMAC check succeeds.
+    """
+    event_type = str(payload.get("event") or "")
+    data = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
+
+    def entity(section_name: str) -> dict:
+        section = data.get(section_name)
+        if isinstance(section, dict) and isinstance(section.get("entity"), dict):
+            return section["entity"]
+        return {}
+
+    if event_type.startswith("payment.") or event_type == "order.paid":
+        entity_section = "order" if event_type == "order.paid" else "payment"
+        item = entity(entity_section)
+        order_id = str(item.get("order_id") or (item.get("id") if event_type == "order.paid" else "") or "")
+        provider_payment_id = str(item.get("id") or "") if entity_section == "payment" else ""
+        if order_id:
+            tenant_id = db.session.scalar(select(Payment.tenant_id).where(
+                Payment.provider == "razorpay", Payment.provider_order_id == order_id,
+            ))
+            if tenant_id is not None:
+                return int(tenant_id)
+        if provider_payment_id:
+            tenant_id = db.session.scalar(select(Payment.tenant_id).where(
+                Payment.provider == "razorpay", Payment.provider_payment_id == provider_payment_id,
+            ))
+            if tenant_id is not None:
+                return int(tenant_id)
+    elif event_type.startswith("refund."):
+        item = entity("refund")
+        provider_refund_id = str(item.get("id") or "")
+        provider_payment_id = str(item.get("payment_id") or "")
+        if provider_refund_id:
+            tenant_id = db.session.scalar(select(Refund.tenant_id).where(
+                Refund.provider == "razorpay", Refund.provider_refund_id == provider_refund_id,
+            ))
+            if tenant_id is not None:
+                return int(tenant_id)
+        if provider_payment_id:
+            tenant_id = db.session.scalar(select(Payment.tenant_id).where(
+                Payment.provider == "razorpay", Payment.provider_payment_id == provider_payment_id,
+            ))
+            if tenant_id is not None:
+                return int(tenant_id)
+    return None
+
+
 def process_razorpay_webhook(raw_body: bytes, signature: str, event_id: str | None) -> tuple[int, dict]:
     """Verify and apply a Razorpay webhook exactly once. Returns (http_status, body)."""
-    secrets = _webhook_secrets()
-    if not secrets:
+    all_secrets = _webhook_secrets()
+    if not all_secrets:
         return 503, {"status": "not_configured"}
-    if not any(_signature_valid(raw_body, signature, secret) for secret in secrets):
-        return 401, {"status": "invalid_signature"}
     try:
         payload = json.loads(raw_body.decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
+        if not any(_signature_valid(raw_body, signature, secret) for secret in all_secrets):
+            return 401, {"status": "invalid_signature"}
         return 400, {"status": "invalid_payload"}
     if not isinstance(payload, dict):
+        if not any(_signature_valid(raw_body, signature, secret) for secret in all_secrets):
+            return 401, {"status": "invalid_signature"}
         return 400, {"status": "invalid_payload"}
+    # Verify with only the referenced tenant's secret (plus the deployment
+    # secret), so one workspace can never sign captures for another's payment.
+    referenced_tenant = _webhook_referenced_tenant(payload)
+    candidate_secrets = (_webhook_secrets(referenced_tenant) if referenced_tenant is not None else all_secrets)
+    if not any(_signature_valid(raw_body, signature, secret) for secret in candidate_secrets):
+        return 401, {"status": "invalid_signature"}
     event_type = str(payload.get("event") or "")[:80]
-    event_key = (event_id or payload.get("id") or hashlib.sha256(raw_body).hexdigest())[:160]
     if not event_type:
         return 400, {"status": "invalid_payload"}
+    event_key = (event_id or payload.get("id") or hashlib.sha256(raw_body).hexdigest())[:160]
+    # The write lock must cover the tenant that owns the affected payment.
+    token = tenancy.set_context(referenced_tenant or 1, 1)
+    try:
+        return _record_and_dispatch_webhook(event_type, event_key, payload, raw_body)
+    finally:
+        tenancy.restore_context(token)
+
+
+@atomic_write
+def _record_and_dispatch_webhook(event_type: str, event_key: str, payload: dict, raw_body: bytes) -> tuple[int, dict]:
     existing = db.session.scalar(select(PaymentWebhookEvent.id).where(
         PaymentWebhookEvent.provider == "razorpay", PaymentWebhookEvent.event_id == event_key,
     ))
@@ -1093,12 +1182,7 @@ def process_razorpay_webhook(raw_body: bytes, signature: str, event_id: str | No
     )
     db.session.add(record)
     db.session.flush()
-    try:
-        outcome, tenant_id = _dispatch_razorpay_event(event_type, payload)
-    except Exception:
-        # Record the failed attempt so provider retry cannot be silently lost; remove so retry can re-process?
-        db.session.rollback()
-        raise
+    outcome, tenant_id = _dispatch_razorpay_event(event_type, payload)
     record.outcome = outcome
     record.tenant_id = tenant_id
     audit.log_event(
@@ -1142,7 +1226,7 @@ def _dispatch_razorpay_event(event_type: str, payload: dict) -> tuple[str, int |
             if event_type == "payment.authorized":
                 payment.provider_payment_id = provider_payment_id[:120] or payment.provider_payment_id
                 return "authorized_noted", payment.tenant_id
-            if payment.status == PAYMENT_CAPTURED:
+            if payment.status in CAPTURED_PAYMENT_STATUSES:
                 return "already_captured", payment.tenant_id
             acquirer = entity.get("acquirer_data") if isinstance(entity.get("acquirer_data"), dict) else {}
             utr = acquirer.get("upi_transaction_id") or entity.get("utr")
@@ -1235,7 +1319,11 @@ def payment_rows(*, sale_id: int | None = None, limit: int = 200) -> list[Paymen
 
 def reconciliation_summary(tenant_id: int | None = None) -> dict:
     tenant_id = tenant_id or tenancy.current_tenant_id()
-    payments = db.session.scalars(select(Payment).where(Payment.tenant_id == tenant_id).order_by(Payment.id.desc()).limit(500)).all()
+    payments = db.session.scalars(
+        select(Payment).where(Payment.tenant_id == tenant_id)
+        .options(selectinload(Payment.sale))
+        .order_by(Payment.id.desc()).limit(500)
+    ).all()
     totals = {status: 0 for status in (PAYMENT_CREATED, PAYMENT_PENDING, PAYMENT_CAPTURED, PAYMENT_FAILED, PAYMENT_REFUNDED, PAYMENT_PARTIALLY_REFUNDED)}
     captured_total = refunded_total = 0
     for p in payments:

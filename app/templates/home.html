@@ -3,96 +3,398 @@
 {% block title %}Smart business management{% endblock %}
 {% block body_class %}landing-layout{% endblock %}
 {% block content %}
-<div class="landing">
+<div class="landing" data-story-root>
+  <div class="story-progress" aria-hidden="true"></div>
+
   <nav class="landing-nav" aria-label="Site">
-    <a class="brand landing-brand" href="/" aria-label="BizNova home"><svg class="brand-mark" width="34" height="34" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M4 25V7h9c8 0 8 9 1 9H9m5 0c9 0 9 9 0 9H4" stroke="currentColor" stroke-width="3.5"/><path d="m21 3 2 5 5 2-5 2-2 5-2-5-5-2 5-2 2-5Z" fill="var(--accent)"/></svg><span>Biz<span class="brand-nova">Nova</span></span></a>
+    <a class="brand landing-brand" href="/" aria-label="BizNova home"><svg class="brand-mark" width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M4 25V7h9c8 0 8 9 1 9H9m5 0c9 0 9 9 0 9H4" stroke="currentColor" stroke-width="3.5"/><path d="m21 3 2 5 5 2-5 2-2 5-2-5-5-2 5-2 2-5Z" fill="var(--accent)"/></svg><span>biz<span class="brand-nova">nova</span><span class="brand-period">.</span></span></a>
     <div class="landing-nav-links">
       <a href="#features">Features</a>
       <a href="#how">How it works</a>
+      <a href="#why">Why BizNova</a>
+      <a href="#trust">Trust</a>
       {% if current_user %}<a class="btn btn-primary btn-small" href="/">Open workspace {{ ui.icon('arrow') }}</a>
-      {% else %}<a href="/auth/login">Sign in</a><a class="btn btn-primary btn-small" href="/auth/login?next=/">Get started {{ ui.icon('arrow') }}</a>{% endif %}
+      {% else %}<a class="nav-signin" href="/auth/login">Sign in</a><a class="btn btn-primary btn-small" href="/auth/login?next=/">Get started {{ ui.icon('arrow') }}</a>{% endif %}
     </div>
   </nav>
 
-  <section class="hero" aria-labelledby="hero-title">
+  <nav class="story-rail" aria-label="Story chapters">
+    <a href="#top" data-story-link><span class="rail-dot"></span><span class="rail-label">Start</span></a>
+    <a href="#why" data-story-link><span class="rail-dot"></span><span class="rail-label">Why</span></a>
+    <a href="#features" data-story-link><span class="rail-dot"></span><span class="rail-label">Features</span></a>
+    <a href="#how" data-story-link><span class="rail-dot"></span><span class="rail-label">How it works</span></a>
+    <a href="#trust" data-story-link><span class="rail-dot"></span><span class="rail-label">Trust</span></a>
+    <a href="#insights" data-story-link><span class="rail-dot"></span><span class="rail-label">Insights</span></a>
+    <a href="#start" data-story-link><span class="rail-dot"></span><span class="rail-label">Get started</span></a>
+  </nav>
+
+  {# 01 — Hero + fact strip #}
+  <section class="hero" id="top" data-story aria-labelledby="hero-title">
     <div class="hero-copy">
       <span class="hero-pill"><span class="status-dot"></span>Built for Indian small businesses</span>
       <h1 id="hero-title">Stop running your shop from a <span class="hl">notebook.</span></h1>
-      <p class="hero-lede">BizNova brings stock, sales, purchases and expenses into one place — with a live view of what you sold and spent today.</p>
+      <p class="hero-lede">BizNova brings stock, sales, purchases, expenses, payments and GST into one clear workspace — with a live view of what you sold and spent, built from your own records.</p>
       <div class="hero-actions">
-        <a class="btn btn-primary hero-cta" href="/auth/login?next=/">Open the workspace {{ ui.icon('arrow') }}</a>
+        {% if current_user %}<a class="btn btn-primary hero-cta" href="/">Open workspace {{ ui.icon('arrow') }}</a>
+        {% else %}<a class="btn btn-primary hero-cta" href="/auth/login?next=/">Open the workspace {{ ui.icon('arrow') }}</a>{% endif %}
         <a class="btn btn-ghost hero-cta" href="#features">See what's inside</a>
       </div>
+      <ul class="hero-proof" aria-label="What is built in">
+        <li>{{ ui.icon('check') }}Exact integer paise</li>
+        <li>{{ ui.icon('check') }}Atomic stock &amp; totals</li>
+        <li>{{ ui.icon('check') }}GST working papers</li>
+        <li>{{ ui.icon('check') }}Tally &amp; CSV exports</li>
+      </ul>
       {% if demo_mode %}<p class="hero-note">{{ ui.icon('info') }}This demo runs on fictional business data. No real customer details are stored.</p>{% endif %}
     </div>
-    <div class="hero-visual" aria-hidden="true">
-      <div class="preview-card">
-        <div class="preview-head"><span class="preview-dots"><i></i><i></i><i></i></span><span>Overview</span><span class="preview-live"><span class="status-dot"></span>Live</span></div>
-        <div class="preview-grid">
-          <div class="preview-tile preview-tile-lime"><small>Sales revenue</small><div class="preview-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
-          <div class="preview-tile"><small>Inventory pulse</small><span class="preview-line"></span><span class="preview-line short"></span><span class="preview-line"></span></div>
-          <div class="preview-tile wide"><small>Recent activity</small><span class="preview-row"><i></i><span></span><b></b></span><span class="preview-row"><i></i><span></span><b></b></span><span class="preview-row"><i></i><span></span><b></b></span></div>
+    <div class="hero-visual">
+      <div class="scene-stage hero-scene hero-art" data-scene="hero" data-scene-state="pending" role="group" aria-label="Interactive 3D preview of the BizNova overview: revenue, inventory, GST working papers and a glass ledger panel.">
+        <div class="scene-fallback" aria-hidden="true">
+          <span class="art-orb art-orb-a"></span>
+          <span class="art-orb art-orb-b"></span>
+          <div class="art-main">
+            <div class="art-head">
+              <span class="art-dots"><i></i><i></i><i></i></span>
+              <span class="art-title">Overview</span>
+              <span class="art-live"><i></i>Live</span>
+            </div>
+            <div class="art-hero">
+              <div class="art-kpi">
+                <small>Sales revenue</small>
+                <strong class="art-kpi-mask">₹••,•••</strong>
+                <em>Illustrative preview. Your ledger fills the real figures.</em>
+                <div class="art-tags"><i>Exact paise</i><i>GST-ready</i></div>
+              </div>
+              <div class="art-chart">
+                <small>Revenue over time</small>
+                <svg viewBox="0 0 220 96" preserveAspectRatio="none" focusable="false">
+                  <path class="art-chart-grid" d="M0 24H220 M0 48H220 M0 72H220"/>
+                  <path class="art-chart-area" d="M0 82 28 70 56 76 84 54 112 60 140 40 168 46 196 22 220 28V96H0Z"/>
+                  <polyline class="art-chart-line" points="0,82 28,70 56,76 84,54 112,60 140,40 168,46 196,22 220,28"/>
+                  <circle class="art-chart-dot" cx="196" cy="22" r="3.5"/>
+                </svg>
+              </div>
+            </div>
+            <div class="art-tiles">
+              <div class="art-tile art-tile-wide">
+                <small>Stock pulse</small>
+                <b>Reorder before the shelf is empty</b>
+                <div class="art-bars"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              </div>
+              <div class="art-tile">
+                <small>Cash flow</small>
+                <span class="art-ring"></span>
+                <span class="art-line mid"></span>
+              </div>
+              <div class="art-tile">
+                <small>GST papers</small>
+                <span class="art-line"></span>
+                <span class="art-line mid"></span>
+                <span class="art-line short"></span>
+              </div>
+            </div>
+          </div>
+          <div class="art-float art-float-stock">
+            <div class="art-float-head"><span class="art-ico"></span><span>Inventory pulse</span></div>
+            <span class="art-line"></span>
+            <span class="art-line mid"></span>
+          </div>
+          <div class="art-float art-float-gst">
+            <div class="art-float-head"><span class="art-ico"></span><span>GST working papers</span></div>
+            <ul>
+              <li><i></i>GSTR-1 details</li>
+              <li><i></i>GSTR-3B summary</li>
+              <li><i></i>Credit &amp; debit notes</li>
+            </ul>
+          </div>
+          <span class="art-coin art-coin-a">₹</span>
+          <span class="art-coin art-coin-b">₹</span>
+          <span class="art-gem art-gem-a"></span>
+          <span class="art-gem art-gem-b"></span>
         </div>
+        <canvas class="scene-canvas" aria-hidden="true"></canvas>
+        <div class="scene-hint"><span class="hint-dot"></span>Move your cursor — hover the cards &amp; coins</div>
+        <div class="scene-tooltip" data-scene-tooltip role="status" aria-live="polite" hidden></div>
       </div>
-      <span class="preview-caption">A product preview, not sample figures.</span>
+      <span class="preview-caption">A product preview. Your live ledger fills the real figures.</span>
     </div>
   </section>
 
-  <ul class="fact-strip" aria-label="What BizNova handles">
+  <ul class="fact-strip reveal" aria-label="What BizNova handles">
     <li><strong>₹ INR native</strong><span>Whole-rupee and paise records</span></li>
     <li><strong>Instant</strong><span>Stock updates with every sale</span></li>
     <li><strong>Live</strong><span>Dashboard built from your ledger</span></li>
     <li><strong>Team-ready</strong><span>Roles, branches &amp; audit trail</span></li>
   </ul>
 
-  <section class="features" id="features" aria-labelledby="features-title">
-    <p class="eyebrow">THE WORKSPACE</p>
-    <h2 id="features-title">Everything a growing shop needs. Nothing it doesn't.</h2>
+  {# 02 — Why: from notebook chaos to one clear view #}
+  <section class="story-section why" id="why" data-story aria-labelledby="why-title">
+    <div class="why-copy reveal">
+      <p class="chapter-tag"><span>01</span> Why BizNova</p>
+      <h2 id="why-title">Your shop doesn’t have a notebook problem. It has a <span class="hl-soft">visibility</span> problem.</h2>
+      <p class="section-lede">A paper khata can tell you what happened last week. It can’t tell you what is on the shelf right now, who still owes you, or how much GST you have collected this month. BizNova keeps one live record so every answer comes from the same place.</p>
+      <ul class="why-points">
+        <li><span class="point-mark">{{ ui.icon('close') }}</span><div><strong>Sales in one book, stock in another</strong><small>A busy evening leaves the shelf and the ledger with two different stories.</small></div></li>
+        <li><span class="point-mark">{{ ui.icon('alert') }}</span><div><strong>Payments tracked from memory</strong><small>UPI screenshots, part-paid invoices and pending balances slip through the gaps.</small></div></li>
+        <li><span class="point-mark">{{ ui.icon('report') }}</span><div><strong>Month-end becomes a rescue mission</strong><small>Re-adding totals by hand is slow, and it still doesn’t give you a clear picture.</small></div></li>
+      </ul>
+    </div>
+    <div class="why-visual reveal" aria-hidden="true">
+      <div class="chaos-card">
+        <div class="chaos-top"><span>UDHAAR KHATA · PAGE 27</span><span class="chaos-pin"></span></div>
+        <div class="chaos-lines"><i></i><i></i><i></i><i></i><i></i></div>
+        <span class="chaos-sticky">Did Tuesday’s order get paid? Is the A4 notebook still in stock?</span>
+      </div>
+      <div class="clarity-card">
+        <div class="clarity-head">
+          <span class="clarity-live"><i></i>Live from your ledger</span>
+          <span class="clarity-chip">One workspace</span>
+        </div>
+        <ul class="clarity-list">
+          <li><span class="clarity-check">{{ ui.icon('check') }}</span><div><strong>Stock updates itself</strong><small>Every sale, purchase and return moves inventory in the same transaction.</small></div></li>
+          <li><span class="clarity-check">{{ ui.icon('check') }}</span><div><strong>Payments match invoices</strong><small>Manual UPI reconciliation and signed Razorpay webhooks, with outstanding balances in view.</small></div></li>
+          <li><span class="clarity-check">{{ ui.icon('check') }}</span><div><strong>GST papers stay ready</strong><small>GSTR-1 details, GSTR-3B summary and credit or debit notes from the same records.</small></div></li>
+        </ul>
+        <p class="clarity-foot">One version of the truth — for you and your team.</p>
+      </div>
+    </div>
+  </section>
+
+  {# 03 — Features #}
+  <section class="story-section features" id="features" data-story aria-labelledby="features-title">
+    <div class="section-head reveal">
+      <p class="chapter-tag"><span>02</span> The workspace</p>
+      <h2 id="features-title">Everything a growing shop needs. <span class="hl-soft">Nothing it doesn’t.</span></h2>
+      <p class="section-lede">Six connected parts of one workspace — each record you save makes the others more useful.</p>
+    </div>
     <div class="feature-grid">
-      <article class="feature"><span class="feature-icon">{{ ui.icon('box') }}</span><h3>Inventory</h3><p>Every product, its stock and its alert level — always current, in whole units.</p></article>
-      <article class="feature"><span class="feature-icon">{{ ui.icon('sale') }}</span><h3>Sales records</h3><p>Multi-item sales with exact rupee totals, discounts and a saved receipt.</p></article>
-      <article class="feature"><span class="feature-icon">{{ ui.icon('purchase') }}</span><h3>Purchases</h3><p>Record a supplier bill and raise stock in the same step.</p></article>
-      <article class="feature"><span class="feature-icon">{{ ui.icon('expense') }}</span><h3>Expenses</h3><p>Rent, transport and utilities — categorised, audited and easy to review.</p></article>
-      <article class="feature"><span class="feature-icon">{{ ui.icon('report') }}</span><h3>Live dashboard</h3><p>Sales, spending and stock alerts, recalculated from your records as you work.</p></article>
-      <article class="feature"><span class="feature-icon">{{ ui.icon('alert') }}</span><h3>Low-stock alerts</h3><p>Know what to reorder before a shelf runs empty.</p></article>
+      <article class="feature reveal" data-tilt data-tilt-strength="0.55">
+        <span class="feature-icon">{{ ui.icon('box') }}</span>
+        <h3>Inventory</h3>
+        <p>Every product, its stock and its alert level in whole units. Sales and purchases move stock as auditable movements, and low-stock alerts tell you what to reorder before a shelf runs empty.</p>
+        <span class="feature-tag">Opening stock · low-stock alerts</span>
+      </article>
+      <article class="feature reveal" data-tilt data-tilt-strength="0.55">
+        <span class="feature-icon">{{ ui.icon('sale') }}</span>
+        <h3>Sales records</h3>
+        <p>Multi-item sales with exact rupee totals, line quantities and discounts — each with a saved receipt. Returns keep the original record and reason intact.</p>
+        <span class="feature-tag">Receipts · returns &amp; voids</span>
+      </article>
+      <article class="feature reveal" data-tilt data-tilt-strength="0.55">
+        <span class="feature-icon">{{ ui.icon('purchase') }}</span>
+        <h3>Purchases &amp; expenses</h3>
+        <p>Record a supplier bill and raise stock in the same step. Rent, transport and utilities are categorised, audited and easy to review against the period.</p>
+        <span class="feature-tag">Stock in · categorised costs</span>
+      </article>
+      <article class="feature reveal" data-tilt data-tilt-strength="0.55">
+        <span class="feature-icon">{{ ui.icon('shield') }}</span>
+        <h3>Payments &amp; UPI reconciliation</h3>
+        <p>Share an invoice QR for Google Pay and other UPI apps, then reconcile manual payments against open invoices. Razorpay checkout and signed webhooks are there when you need them.</p>
+        <span class="feature-tag">Manual UPI · Razorpay</span>
+      </article>
+      <article class="feature reveal" data-tilt data-tilt-strength="0.55">
+        <span class="feature-icon">{{ ui.icon('download') }}</span>
+        <h3>GST &amp; Tally exports</h3>
+        <p>Working papers for GSTR-1, GSTR-3B and credit or debit notes. Hand your accountant Tally XML or JSON, or take any report away as a CSV.</p>
+        <span class="feature-tag">GSTR-1 · GSTR-3B · XML / JSON / CSV</span>
+      </article>
+      <article class="feature reveal" data-tilt data-tilt-strength="0.55">
+        <span class="feature-icon">{{ ui.icon('dashboard') }}</span>
+        <h3>Live dashboard &amp; reports</h3>
+        <p>Sales, spending and cash flow recalculated from your records as you work. Top products, collections and deterministic highlights show where the business stands.</p>
+        <span class="feature-tag">Ledger-built · no predictions</span>
+      </article>
     </div>
   </section>
 
-  <section class="how" id="how" aria-labelledby="how-title">
-    <div class="how-copy">
-      <p class="eyebrow">HOW IT WORKS</p>
-      <h2 id="how-title">From opening time to closing, in three moves.</h2>
-      <p class="muted">No setup marathon. Add what you sell, record what happens, and let the dashboard do the counting.</p>
+  {# 04 — How it works: interactive flow #}
+  <section class="story-section how" id="how" data-story aria-labelledby="how-title">
+    <div class="how-copy reveal">
+      <p class="chapter-tag"><span>03</span> How it works</p>
+      <h2 id="how-title">From opening time to closing, in <span class="hl-soft">three moves.</span></h2>
+      <p class="section-lede">No setup marathon. Add what you sell, record what happens, and let the dashboard do the counting.</p>
     </div>
-    <ol class="how-steps">
-      <li><span class="step-badge">01</span><div><h3>Add your products</h3><p>Name, SKU, unit and prices. Opening stock is recorded as a movement you can audit.</p></div></li>
-      <li><span class="step-badge">02</span><div><h3>Record the day</h3><p>Sales, purchases and expenses each update stock and totals in one transaction.</p></div></li>
-      <li><span class="step-badge">03</span><div><h3>Read the picture</h3><p>See revenue, spending, cash flow, top products and restock alerts at a glance.</p></div></li>
-    </ol>
+    <div class="flow" data-flow-root>
+      <ol class="flow-steps">
+        <li class="flow-step" data-flow-step>
+          <button type="button" id="flow-trigger-1" data-flow-trigger aria-controls="flow-panel-1">
+            <span class="step-badge">01</span>
+            <span><strong>Add your products</strong><small>Name, SKU, unit and prices. Opening stock is recorded as a movement you can audit.</small></span>
+          </button>
+        </li>
+        <li class="flow-step" data-flow-step>
+          <button type="button" id="flow-trigger-2" data-flow-trigger aria-controls="flow-panel-2">
+            <span class="step-badge">02</span>
+            <span><strong>Record the day</strong><small>Sales, purchases and expenses each update stock and totals in one transaction.</small></span>
+          </button>
+        </li>
+        <li class="flow-step" data-flow-step>
+          <button type="button" id="flow-trigger-3" data-flow-trigger aria-controls="flow-panel-3">
+            <span class="step-badge">03</span>
+            <span><strong>Read the picture</strong><small>See revenue, spending, cash flow, top products and restock alerts at a glance.</small></span>
+          </button>
+        </li>
+      </ol>
+      <div class="flow-stage">
+        <div class="flow-panel" id="flow-panel-1" data-flow-panel role="region" aria-labelledby="flow-trigger-1">
+          <div class="panel-window">
+            <div class="window-head"><span class="window-title">{{ ui.icon('box') }}Products &amp; opening stock</span><span class="window-pill">Step 01</span></div>
+            <div class="mock-grid">
+              <div class="mock-field"><small>Product &amp; SKU</small><strong>Notebook A4 · NB-A4</strong><span></span></div>
+              <div class="mock-field"><small>Unit</small><strong>Sold and stocked in whole units</strong><span></span></div>
+              <div class="mock-field"><small>Selling price</small><strong>Exact rupee &amp; paise</strong><span></span></div>
+              <div class="mock-field"><small>Opening stock</small><strong>Recorded as an audited movement</strong><span></span></div>
+            </div>
+            <div class="mock-foot"><span class="mock-foot-icon">{{ ui.icon('check') }}</span><div><strong>Your catalogue, your rules</strong><small>Set purchase price, selling price, GST rate and a low-stock threshold for every item.</small></div></div>
+            <div class="mock-actions">
+              <span class="mock-chip">{{ ui.icon('check') }}GST rate</span>
+              <span class="mock-chip">{{ ui.icon('check') }}Low-stock threshold</span>
+              <span class="mock-chip">{{ ui.icon('check') }}Categories &amp; variants</span>
+            </div>
+          </div>
+        </div>
+        <div class="flow-panel" id="flow-panel-2" data-flow-panel role="region" aria-labelledby="flow-trigger-2">
+          <div class="panel-window">
+            <div class="window-head"><span class="window-title">{{ ui.icon('sale') }}New sale · receipt</span><span class="window-pill">Step 02</span></div>
+            <div class="mock-receipt" aria-hidden="true">
+              <div class="mock-row"><span>Notebook A4 × 2</span><em>Shelf updated</em><span class="mock-amount"></span></div>
+              <div class="mock-row"><span>Discount</span><em>Applied exactly</em><span class="mock-amount"></span></div>
+              <div class="mock-row mock-row-total"><span>Sale total</span><span class="mock-amount mock-amount-total"></span></div>
+            </div>
+            <div class="mock-actions">
+              <span class="mock-chip">{{ ui.icon('check') }}Stock updated</span>
+              <span class="mock-chip">{{ ui.icon('check') }}Receipt saved</span>
+              <span class="mock-chip">{{ ui.icon('check') }}One atomic transaction</span>
+            </div>
+            <div class="mock-foot"><span class="mock-foot-icon">{{ ui.icon('shield') }}</span><div><strong>Nothing moves alone</strong><small>Stock and totals commit together. A void keeps the original record and its reason in the audit trail.</small></div></div>
+          </div>
+        </div>
+        <div class="flow-panel" id="flow-panel-3" data-flow-panel role="region" aria-labelledby="flow-trigger-3">
+          <div class="panel-window">
+            <div class="window-head"><span class="window-title">{{ ui.icon('dashboard') }}Overview · live ledger</span><span class="window-pill">Step 03</span></div>
+            <div class="mock-chart-card" aria-hidden="true">
+              <div class="mock-chart-head"><span>Revenue over time</span><small>Built from recorded sales</small></div>
+              <div class="mock-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            </div>
+            <div class="mock-mini-grid">
+              <div class="mock-mini"><small>Sales revenue</small><strong>Exact paise, by period</strong><span></span></div>
+              <div class="mock-mini"><small>Cash flow</small><strong>Revenue − spending</strong><span></span></div>
+              <div class="mock-mini"><small>Stock alerts</small><strong>Reorder in time</strong><span></span></div>
+            </div>
+            <div class="mock-actions">
+              <span class="mock-chip">{{ ui.icon('check') }}Daily values table</span>
+              <span class="mock-chip">{{ ui.icon('check') }}Top products</span>
+              <span class="mock-chip">{{ ui.icon('check') }}CSV &amp; Tally exports</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   </section>
 
-  <section class="trust" aria-labelledby="trust-title">
-    <div>
-      <p class="eyebrow">BUILT CAREFULLY</p>
-      <h2 id="trust-title">Records you can stand behind.</h2>
-      <p class="muted">Money is stored as exact integer paise, never floating point. Every void keeps its original record and reason, and each change is written to an audit trail.</p>
+  {# 05 — Trust: ledger integrity #}
+  <section class="story-section trust" id="trust" data-story aria-labelledby="trust-title">
+    <div class="trust-panel reveal">
+      <div>
+        <p class="chapter-tag"><span>04</span> Built carefully</p>
+        <h2 id="trust-title">Records you can <span class="hl-soft">stand behind.</span></h2>
+        <p class="section-lede">Accounting software should be strict where it matters. BizNova keeps money exact, writes atomic, and history intact — so you can trust the number you see.</p>
+        <ul class="trust-list">
+          <li>{{ ui.icon('check') }}<span><strong>Exact integer paise</strong><small>Money is stored in whole paise, never floating point. Totals, discounts and tax split the same way every time.</small></span></li>
+          <li>{{ ui.icon('shield') }}<span><strong>Atomic writes</strong><small>Stock and totals move together inside one database transaction — or not at all.</small></span></li>
+          <li>{{ ui.icon('report') }}<span><strong>Voids keep their history</strong><small>A voided sale or purchase keeps its original record and reason, and every change is written to the audit trail.</small></span></li>
+          <li>{{ ui.icon('shield') }}<span><strong>Access on your terms</strong><small>Owner, manager, accountant, cashier and inventory roles, branch scoping, optional TOTP MFA, recovery codes and session revocation.</small></span></li>
+        </ul>
+      </div>
+      <div class="trust-visual" aria-hidden="true">
+        <div class="vault-card">
+          <div class="vault-top">
+            <span class="vault-seal">{{ ui.icon('shield') }}</span>
+            <div><small>LEDGER INTEGRITY</small><strong>Every rupee accounted for</strong></div>
+          </div>
+          <div class="vault-rows">
+            <div><span>Storage</span><strong>Integer paise</strong><small>No floating point</small></div>
+            <div><span>Writes</span><strong>Atomic</strong><small>Stock + totals together</small></div>
+            <div><span>History</span><strong>Audit trail</strong><small>Actor, time &amp; change</small></div>
+          </div>
+          <div class="vault-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <p class="vault-foot">An illustrative view. Your real numbers come from your recorded transactions.</p>
+        </div>
+        <span class="vault-chip vault-chip-a">Exact paise</span>
+        <span class="vault-chip vault-chip-b">Role-based access</span>
+        <span class="vault-chip vault-chip-c">Audit trail</span>
+      </div>
     </div>
-    <ul class="trust-list">
-      <li>{{ ui.icon('shield') }}<span>Single owner sign-in with session revocation</span></li>
-      <li>{{ ui.icon('check') }}<span>Atomic writes — stock and totals move together</span></li>
-      <li>{{ ui.icon('report') }}<span>Inclusive date filters and safe CSV exports</span></li>
-    </ul>
   </section>
 
-  <section class="landing-cta">
-    <h2>Ready to trade the notebook for a clear view?</h2>
-    <p>Sign in to the workspace and record your first sale.</p>
-    <a class="btn btn-primary hero-cta" href="/auth/login?next=/">Open the workspace {{ ui.icon('arrow') }}</a>
+  {# 06 — Insights: every angle #}
+  <section class="story-section insights" id="insights" data-story aria-labelledby="insights-title">
+    <div class="section-head reveal">
+      <p class="chapter-tag"><span>05</span> Every angle</p>
+      <h2 id="insights-title">One ledger. <span class="hl-soft">Every angle</span> you need.</h2>
+      <p class="section-lede">The same recorded transactions power every report — no re-typing, no parallel spreadsheets, no invented numbers.</p>
+    </div>
+    <div class="insight-grid">
+      <article class="insight-card insight-featured reveal">
+        <span class="insight-icon">{{ ui.icon('report') }}</span>
+        <h3>Reports that read like answers</h3>
+        <p>Revenue, spending and cash flow for any period, with inclusive date filters, a daily-values table behind every chart and a CSV export for your accountant.</p>
+        <span class="insight-tag">Period reports · CSV</span>
+      </article>
+      <article class="insight-card reveal">
+        <span class="insight-icon">{{ ui.icon('sale') }}</span>
+        <h3>Top products &amp; collections</h3>
+        <p>See which products bring in revenue before discounts, and how much is collected against outstanding invoice balances.</p>
+        <span class="insight-tag">Products · outstanding</span>
+      </article>
+      <article class="insight-card reveal">
+        <span class="insight-icon">{{ ui.icon('report') }}</span>
+        <h3>GST working papers</h3>
+        <p>GSTR-1 details, GSTR-3B summary and credit or debit notes built from the same sales and purchase records — ready when your filing date arrives.</p>
+        <span class="insight-tag">GSTR-1 · GSTR-3B · Notes</span>
+      </article>
+      <article class="insight-card reveal">
+        <span class="insight-icon">{{ ui.icon('download') }}</span>
+        <h3>Tally handoff, without re-typing</h3>
+        <p>Export Tally XML or JSON for your accountant, or take any ledger view away as CSV. Your data stays yours, in formats that open anywhere.</p>
+        <span class="insight-tag">XML · JSON · CSV</span>
+      </article>
+      <article class="insight-card reveal">
+        <span class="insight-icon">{{ ui.icon('shield') }}</span>
+        <h3>Deterministic highlights</h3>
+        <p>Business highlights point out real patterns in your recorded transactions — what changed, what needs attention — with no predictions and no black boxes.</p>
+        <span class="insight-tag">No predictions</span>
+      </article>
+      <article class="insight-card reveal">
+        <span class="insight-icon">{{ ui.icon('box') }}</span>
+        <h3>Inventory that tells on itself</h3>
+        <p>Active products, low-stock counts and out-of-stock items sit beside your financials, so a good month never hides an empty shelf.</p>
+        <span class="insight-tag">Live stock snapshot</span>
+      </article>
+    </div>
+    <div class="insights-band reveal">
+      <p>Every number on this page comes from your own recorded transactions. Nothing is estimated, predicted or filled in.</p>
+      <a class="text-link" href="{{ '/' if current_user else '/auth/login?next=/' }}">Open the live dashboard {{ ui.icon('arrow') }}</a>
+    </div>
+  </section>
+
+  {# 07 — Start: closing call to action + footer #}
+  <section class="landing-cta" id="start" data-story aria-labelledby="cta-title">
+    <div class="cta-panel reveal">
+      <p class="chapter-tag"><span>06</span> Start</p>
+      <h2 id="cta-title">Ready to trade the notebook for a clear view?</h2>
+      <p>Sign in to the workspace and record your first sale. Your dashboard starts calculating the moment you do.</p>
+      <div class="cta-actions">
+        {% if current_user %}<a class="btn btn-primary hero-cta" href="/">Open workspace {{ ui.icon('arrow') }}</a>
+        {% else %}<a class="btn btn-primary hero-cta" href="/auth/login?next=/">Open the workspace {{ ui.icon('arrow') }}</a>{% endif %}
+        <a class="btn btn-ghost hero-cta" href="/auth/login">Sign in</a>
+      </div>
+    </div>
   </section>
 
   <footer class="landing-footer">
     <span>BizNova <span class="footer-divider">/</span> Business, made clearer.</span>
-    <span>Single-owner workspace · INR records · No payment gateway</span>
+    <span>Built for Indian small businesses · INR-native records · GST &amp; Tally ready</span>
   </footer>
 </div>
 {% endblock %}

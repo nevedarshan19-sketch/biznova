@@ -8,12 +8,15 @@
   <script src="{{ url_for('static', filename='js/theme-init.js') }}"></script>
   <title>{% block title %}Overview{% endblock %} · BizNova</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/immersive.css') }}">
   <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+  <script type="module" src="{{ url_for('static', filename='js/experience.js') }}"></script>
   {% block head %}{% endblock %}
 </head>
 {% import '_ui.html' as ui with context %}
-<body class="{% block body_class %}{% if not current_user %}auth-layout{% endif %}{% endblock %}" data-currency="{{ business.currency if business else 'INR' }}">
+<body class="{% block body_class %}{% if not current_user %}auth-layout{% endif %}{% endblock %}" data-currency="{{ business.currency if business else 'INR' }}" data-route="{{ request.endpoint or 'page' }}">
 <a class="skip-link" href="#main-content">Skip to main content</a>
+<div class="ambient" aria-hidden="true"><span></span><span></span><span></span></div>
 {% if current_user %}
 <div class="drawer-backdrop" data-drawer-backdrop hidden></div>
 <aside class="sidebar no-print" id="sidebar" aria-label="Workspace navigation">

@@ -11,7 +11,7 @@ from sqlalchemy.exc import OperationalError
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from app.config import get_config
+from app.config import engine_options, get_config
 from app.extensions import csrf, db, migrate
 
 
@@ -27,11 +27,7 @@ def create_app(config_name=None, test_config=None):
         raise RuntimeError("BizNova supports SQLite (local) and PostgreSQL (production) databases only.")
     if uri.startswith("sqlite:"):
         Path(app.instance_path).mkdir(parents=True, exist_ok=True)
-        app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
-            "connect_args": {"timeout": 15, "check_same_thread": False}
-        }
-    else:
-        app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True, "pool_recycle": 300}
+    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = engine_options(uri)
     if app.config["PROXY_FIX_HOPS"]:
         hops = app.config["PROXY_FIX_HOPS"]
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=hops, x_proto=hops)
@@ -95,7 +91,8 @@ def create_app(config_name=None, test_config=None):
         if request.endpoint not in ("static", "products.upload_image") and request.content_length and request.content_length > 1024 * 1024:
             from werkzeug.exceptions import RequestEntityTooLarge
             raise RequestEntityTooLarge()
-        if request.endpoint == "static":
+        if request.endpoint in ("static", "healthz", "readyz"):
+            # Static assets and liveness/readiness probes never need a session lookup.
             return
         load_user()
         g.business = BusinessSettings.get()

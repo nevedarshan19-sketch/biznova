@@ -42,6 +42,25 @@ def safe_next_url(target, fallback="/"):
     return target
 
 
+def safe_referrer_path(fallback="/"):
+    """Return the same-origin path of the Referer header, never an external URL."""
+    referrer = request.referrer or ""
+    if not referrer:
+        return fallback
+    try:
+        parts = urlsplit(referrer)
+    except ValueError:
+        return fallback
+    if parts.scheme in ("http", "https") and parts.netloc == request.host:
+        local = parts.path or "/"
+        if parts.query:
+            local = f"{local}?{parts.query}"
+        return safe_next_url(local, fallback)
+    if not parts.scheme and not parts.netloc:
+        return safe_next_url(referrer, fallback)
+    return fallback
+
+
 def _canonical_ip(value):
     if not value:
         return None
@@ -149,7 +168,8 @@ def rate_limit_message(prefix, retry_after):
     return f"{prefix} Please try again in {seconds} {unit}."
 
 
-def clear_login_failures(key=None):
+def clear_rate_bucket(key):
+    """Forget one throttle bucket (used after successful MFA verification)."""
     key = (key or _rate_key())[:160]
     with _attempt_lock:
         _attempts.pop(key, None)
@@ -159,6 +179,10 @@ def clear_login_failures(key=None):
                 db.session.commit()
             except Exception:
                 db.session.rollback()
+
+
+def clear_login_failures(key=None):
+    clear_rate_bucket(key)
 
 
 def reset_rate_limits():

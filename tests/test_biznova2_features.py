@@ -431,6 +431,8 @@ def test_product_image_upload_validation_serving_and_tenant_isolation(app_factor
         assert len(stored) == 2
     media = client.get(f"/products/media/{iid}/thumb")
     assert media.status_code == 200 and media.mimetype == "image/jpeg"
+    # Authenticated tenant media must never be marked public for shared caches.
+    assert media.headers["Cache-Control"] == "no-store"
     listing = client.get("/products")
     assert listing.status_code == 200 and f"/products/media/{iid}/thumb".encode() in listing.data
     # Fake extension / non-image is rejected

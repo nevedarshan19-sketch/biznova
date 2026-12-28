@@ -10,7 +10,8 @@ from app.models import (
     ROLE_OWNER, ROLE_MANAGER, ROLE_ACCOUNTANT, ROLE_CASHIER, ROLE_INVENTORY_MANAGER,
 )
 from app.services import audit, gst, tenancy
-from app.services.errors import ConflictError, FormValidator, NotFoundError, ValidationError
+from app.services.errors import ConflictError, ForbiddenError, FormValidator, NotFoundError, ValidationError
+from app.services.permissions import has_permission
 from app.services.transactions import atomic_write, fresh_entity
 
 ASSIGNABLE_ROLES = (ROLE_MANAGER, ROLE_ACCOUNTANT, ROLE_CASHIER, ROLE_INVENTORY_MANAGER)
@@ -76,6 +77,8 @@ def register_workspace(form) -> User:
 
 @atomic_write
 def create_employee(form, actor):
+    if not has_permission("team.manage", actor):
+        raise ForbiddenError("Your role does not allow managing team members.")
     validator = FormValidator(form)
     username = validator.text("username", "Username", required=True, max_len=40).lower()
     display_name = validator.text("display_name", "Display name", required=True, max_len=120)
@@ -117,6 +120,8 @@ def create_employee(form, actor):
 
 @atomic_write
 def update_employee(user_id: int, form, actor: User) -> User:
+    if not has_permission("team.manage", actor):
+        raise ForbiddenError("Your role does not allow managing team members.")
     employee = db.session.get(User, user_id)
     if employee is None or employee.tenant_id != actor.tenant_id:
         raise NotFoundError("Employee not found.")
@@ -146,6 +151,8 @@ def update_employee(user_id: int, form, actor: User) -> User:
 
 @atomic_write
 def set_employee_active(user_id: int, active: bool, actor: User) -> User:
+    if not has_permission("team.manage", actor):
+        raise ForbiddenError("Your role does not allow managing team members.")
     employee = db.session.get(User, user_id)
     if employee is None or employee.tenant_id != actor.tenant_id:
         raise NotFoundError("Employee not found.")
@@ -172,6 +179,8 @@ def employees(tenant_id: int) -> list[User]:
 
 @atomic_write
 def create_branch(form, actor: User) -> Branch:
+    if not has_permission("branches.manage", actor):
+        raise ForbiddenError("Your role does not allow managing branches.")
     validator = FormValidator(form)
     name = validator.text("name", "Branch name", required=True, max_len=120)
     code = validator.text("code", "Branch code", required=True, max_len=24).upper()
@@ -206,6 +215,8 @@ def create_branch(form, actor: User) -> Branch:
 
 @atomic_write
 def set_default_branch(branch_id: int, actor: User) -> Branch:
+    if not has_permission("branches.manage", actor):
+        raise ForbiddenError("Your role does not allow managing branches.")
     branch = tenancy.get_branch_or_404(branch_id, actor.tenant_id)
     current = db.session.scalars(select(Branch).where(Branch.tenant_id == actor.tenant_id)).all()
     for item in current:
@@ -220,6 +231,8 @@ def set_default_branch(branch_id: int, actor: User) -> Branch:
 
 @atomic_write
 def set_branch_active(branch_id: int, active: bool, actor: User) -> Branch:
+    if not has_permission("branches.manage", actor):
+        raise ForbiddenError("Your role does not allow managing branches.")
     branch = tenancy.get_branch_or_404(branch_id, actor.tenant_id)
     if branch.is_active == active:
         raise ConflictError("Branch is already in that state.")

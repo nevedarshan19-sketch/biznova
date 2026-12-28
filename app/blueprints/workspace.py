@@ -4,6 +4,7 @@ from sqlalchemy import select
 from app.blueprints.common import attempt
 from app.extensions import db
 from app.models import Branch, User, ROLE_LABELS
+from app.security import safe_referrer_path
 from app.services import team, tenancy
 from app.services.errors import ConflictError, NotFoundError
 from app.services.permissions import permission_required
@@ -116,6 +117,7 @@ def branch_toggle(branch_id):
 def branch_select():
     if not getattr(g, "user", None):
         return redirect("/auth/login")
+    target = safe_referrer_path("/")
     try:
         branch_id = int(request.form.get("branch_id", "0"))
     except ValueError:
@@ -124,13 +126,13 @@ def branch_select():
         branch = tenancy.get_branch_or_404(branch_id, g.user.tenant_id)
     except NotFoundError:
         flash("Choose a valid branch in your workspace.", "error")
-        return redirect(request.referrer or "/", code=303)
+        return redirect(target, code=303)
     if not branch.is_active:
         flash("That branch is inactive.", "error")
-        return redirect(request.referrer or "/", code=303)
+        return redirect(target, code=303)
     if g.user.role != "owner" and g.user.branch_id and g.user.branch_id != branch.id:
         flash("Your account is assigned to a different branch.", "error")
-        return redirect(request.referrer or "/", code=303)
+        return redirect(target, code=303)
     session["branch_id"] = branch.id
     tenancy.set_context(g.user.tenant_id, branch.id)
-    return redirect(request.referrer or "/", code=303)
+    return redirect(target, code=303)

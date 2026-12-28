@@ -17,10 +17,19 @@ def _database_uri() -> str:
     return url
 
 
-def _engine_options(database_uri: str) -> dict:
+def engine_options(database_uri: str) -> dict:
+    """Explicit connection pool limits suited to a small free-tier deployment."""
     if database_uri.startswith("sqlite:"):
         return {"connect_args": {"timeout": 15, "check_same_thread": False}}
-    return {"pool_pre_ping": True, "pool_recycle": 300}
+    return {
+        "pool_pre_ping": True,
+        "pool_recycle": 240,
+        "pool_size": 4,
+        "max_overflow": 4,
+        "pool_timeout": 10,
+        "pool_use_lifo": True,
+        "connect_args": {"connect_timeout": 10},
+    }
 
 
 class Config:
@@ -29,7 +38,7 @@ class Config:
     ALLOW_SIGNUP = os.environ.get("ALLOW_SIGNUP", "true").lower() == "true"
     SQLALCHEMY_DATABASE_URI = _database_uri()
     SQLALCHEMY_TRACK_MODIFICATIONS = False
-    SQLALCHEMY_ENGINE_OPTIONS = _engine_options(SQLALCHEMY_DATABASE_URI)
+    SQLALCHEMY_ENGINE_OPTIONS = engine_options(SQLALCHEMY_DATABASE_URI)
     MAX_CONTENT_LENGTH = 8 * 1024 * 1024  # upload limit; ordinary forms enforce 1 MiB in create_app
     MAX_FORM_PARTS = 600
     SESSION_COOKIE_HTTPONLY = True
@@ -42,6 +51,10 @@ class Config:
     SQLITE_BUSY_TIMEOUT_MS = 15000
     LOGIN_MAX_ATTEMPTS = int(os.environ.get("LOGIN_MAX_ATTEMPTS", "5"))
     LOGIN_WINDOW_SECONDS = int(os.environ.get("LOGIN_WINDOW_SECONDS", "600"))
+    LOGIN_ACCOUNT_MAX_ATTEMPTS = int(os.environ.get("LOGIN_ACCOUNT_MAX_ATTEMPTS", "10"))
+    MFA_PENDING_SECONDS = int(os.environ.get("MFA_PENDING_SECONDS", "300"))
+    MFA_MAX_ATTEMPTS = int(os.environ.get("MFA_MAX_ATTEMPTS", "5"))
+    MFA_WINDOW_SECONDS = int(os.environ.get("MFA_WINDOW_SECONDS", "300"))
     SIGNUP_MAX_ATTEMPTS = int(os.environ.get("SIGNUP_MAX_ATTEMPTS", "10"))
     SIGNUP_WINDOW_SECONDS = int(os.environ.get("SIGNUP_WINDOW_SECONDS", "3600"))
     RATE_LIMIT_BACKEND = os.environ.get("RATE_LIMIT_BACKEND", "db")
@@ -56,11 +69,6 @@ class Config:
     RAZORPAY_API_BASE = os.environ.get("RAZORPAY_API_BASE", "https://api.razorpay.com/v1")
     UPLOAD_STORAGE = os.environ.get("UPLOAD_STORAGE", "local")
     UPLOAD_DIR = os.environ.get("UPLOAD_DIR", str(BASE_DIR / "instance" / "uploads"))
-    S3_BUCKET = os.environ.get("S3_BUCKET", "")
-    S3_REGION = os.environ.get("S3_REGION", "")
-    S3_ENDPOINT_URL = os.environ.get("S3_ENDPOINT_URL", "")
-    S3_ACCESS_KEY_ID = os.environ.get("S3_ACCESS_KEY_ID", "")
-    S3_SECRET_ACCESS_KEY = os.environ.get("S3_SECRET_ACCESS_KEY", "")
     AI_PROVIDER_URL = os.environ.get("AI_PROVIDER_URL", "")
     AI_PROVIDER_API_KEY = os.environ.get("AI_PROVIDER_API_KEY", "")
     DEBUG = False

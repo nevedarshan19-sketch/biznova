@@ -1,4 +1,8 @@
-# BizNova 2.0 — Render Production Deployment Runbook
+# BizNova 2.0 — Render Production Deployment Runbook (Legacy)
+
+> **Legacy document.** Production has migrated to Railway + Neon. See
+> [`DEPLOYMENT_RAILWAY_NEON.md`](DEPLOYMENT_RAILWAY_NEON.md) for the current runbook. The Render services
+> listed below are unused and await owner deletion; keep this file only as historical reference.
 
 **Status:** BizNova 2.0 is committed and pushed (`350514d`). The first deploy attempt
 failed because Render ran the old free-service settings (demo SQLite, no migrations).
