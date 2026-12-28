@@ -1,5 +1,6 @@
 from flask import Blueprint, abort, g, render_template
 from app.blueprints.common import period_from_request
+from app.services import shop_media
 from app.services.reports import dashboard_data
 from app.services.permissions import has_permission
 
@@ -17,4 +18,11 @@ def index():
     if has_permission("insights.view"):
         from app.services import insights
         highlights = insights.generate_insights()[:3]
-    return render_template("dashboard.html", data=dashboard_data(period), period=period, highlights=highlights)
+    shop = shop_media.shop_profile()
+    return render_template(
+        "dashboard.html",
+        data=dashboard_data(period),
+        period=period,
+        highlights=highlights,
+        shop=shop,
+    )

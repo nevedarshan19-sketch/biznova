@@ -5,7 +5,8 @@ from app.models.user import (
     User, ROLES, ROLE_LABELS, ROLE_OWNER, ROLE_MANAGER, ROLE_ACCOUNTANT,
     ROLE_CASHIER, ROLE_INVENTORY_MANAGER,
 )
-from app.models.settings import BusinessSettings
+from app.models.settings import BusinessSettings, DASHBOARD_LAYOUTS, SHOP_CATEGORIES
+from app.models.shop import ShopMedia, SHOP_MEDIA_KINDS
 from app.models.catalog import (
     Category, Product, ProductVariant, ProductImage, InventoryBalance, StockMovement,
 )
@@ -30,7 +31,7 @@ __all__ = [
     "utcnow", "Tenant", "Branch", "User", "ROLES", "ROLE_LABELS",
     "ROLE_OWNER", "ROLE_MANAGER", "ROLE_ACCOUNTANT", "ROLE_CASHIER", "ROLE_INVENTORY_MANAGER",
     "STATUS_ACTIVE", "STATUS_COMPLETED", "STATUS_VOIDED",
-    "BusinessSettings", "Category", "Product", "ProductVariant", "ProductImage",
+    "BusinessSettings", "DASHBOARD_LAYOUTS", "SHOP_CATEGORIES", "ShopMedia", "SHOP_MEDIA_KINDS", "Category", "Product", "ProductVariant", "ProductImage",
     "InventoryBalance", "StockMovement", "Sale", "SaleItem", "Purchase", "PurchaseItem",
     "Expense", "SalesReturn", "SalesReturnItem",
     "PAYMENT_UNPAID", "PAYMENT_PARTIAL", "PAYMENT_PAID", "PAYMENT_STATUSES",

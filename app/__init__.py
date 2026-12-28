@@ -78,9 +78,10 @@ def create_app(config_name=None, test_config=None):
     from app.blueprints.gst import bp as gst_bp
     from app.blueprints.tally import bp as tally_bp
     from app.blueprints.insights import bp as insights_bp
+    from app.blueprints.shop import bp as shop_bp
     for bp in (auth_bp, dashboard_bp, products_bp, sales_bp, purchases_bp, expenses_bp,
                reports_bp, settings_bp, workspace_bp, payments_bp, webhooks_bp,
-               returns_bp, gst_bp, tally_bp, insights_bp):
+               returns_bp, gst_bp, tally_bp, insights_bp, shop_bp):
         app.register_blueprint(bp)
 
     @app.before_request
@@ -88,7 +89,7 @@ def create_app(config_name=None, test_config=None):
         from uuid import uuid4
         g.started = time.monotonic()
         g.request_id = uuid4().hex[:12]
-        if request.endpoint not in ("static", "products.upload_image") and request.content_length and request.content_length > 1024 * 1024:
+        if request.endpoint not in ("static", "products.upload_image", "shop.upload_media") and request.content_length and request.content_length > 1024 * 1024:
             from werkzeug.exceptions import RequestEntityTooLarge
             raise RequestEntityTooLarge()
         if request.endpoint in ("static", "healthz", "readyz"):
@@ -110,15 +111,24 @@ def create_app(config_name=None, test_config=None):
         )
         user = getattr(g, "user", None)
         branches = []
+        shop_logo = None
         if user:
             branches = db.session.scalars(
                 select(Branch).where(Branch.tenant_id == user.tenant_id, Branch.is_active.is_(True))
                 .order_by(Branch.is_default.desc(), Branch.name)
             ).all()
+            if request.endpoint not in ("static", "healthz", "readyz"):
+                from app.models import ShopMedia
+                shop_logo = db.session.scalar(
+                    select(ShopMedia).where(
+                        ShopMedia.tenant_id == user.tenant_id, ShopMedia.kind == "logo"
+                    ).order_by(ShopMedia.id.desc())
+                )
         return {
             "business": business, "current_user": user,
             "current_branch": getattr(g, "branch", None),
             "branches": branches, "role_labels": ROLE_LABELS,
+            "shop_logo": shop_logo,
             "can": lambda permission: has_permission(permission, user),
             "today": business_today(business.timezone), "demo_mode": app.config["DEMO_MODE"],
             "errors": {}, "form": {},

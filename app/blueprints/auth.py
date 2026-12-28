@@ -211,7 +211,7 @@ def signup():
                 # keep it in the quota so repeated registrations are bounded.
                 # It must not clear the login throttle bucket for this IP.
                 _finish_login(owner, clear_failures=False)
-                return redirect("/", code=303)
+                return redirect("/shop/onboarding", code=303)
     response = make_response(render_template(
         "auth/signup.html", errors=errors,
         form=request.form if request.method == "POST" else {},

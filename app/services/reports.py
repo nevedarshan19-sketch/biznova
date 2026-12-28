@@ -494,6 +494,44 @@ def payment_collections_summary(start: date, end: date) -> dict:
     }
 
 
+def inventory_valuation_paise() -> int:
+    """Exact cost valuation of current active stock (current_stock * purchase_price_paise)."""
+    value = db.session.scalar(
+        select(func.coalesce(func.sum(Product.current_stock * Product.purchase_price_paise), 0)).where(
+            Product.tenant_id == tenancy.current_tenant_id(),
+            Product.is_archived.is_(False),
+            Product.current_stock > 0,
+        )
+    )
+    return int(value or 0)
+
+
+def gst_output_summary(start: date, end: date) -> dict:
+    """Output GST totals from completed sales inside the selected period."""
+    _validate_range(start, end)
+    row = db.session.execute(
+        select(
+            func.coalesce(func.sum(Sale.cgst_paise), 0),
+            func.coalesce(func.sum(Sale.sgst_paise), 0),
+            func.coalesce(func.sum(Sale.igst_paise), 0),
+            func.coalesce(func.sum(Sale.taxable_paise), 0),
+        ).where(
+            Sale.tenant_id == tenancy.current_tenant_id(),
+            Sale.status == STATUS_COMPLETED,
+            Sale.business_date >= start,
+            Sale.business_date <= end,
+        )
+    ).one()
+    cgst, sgst, igst, taxable = (int(v or 0) for v in row)
+    return {
+        "cgst_paise": cgst,
+        "sgst_paise": sgst,
+        "igst_paise": igst,
+        "taxable_paise": taxable,
+        "total_gst_paise": cgst + sgst + igst,
+    }
+
+
 def dashboard_data(period: Period) -> dict:
     return {
         "period": period,
@@ -502,6 +540,8 @@ def dashboard_data(period: Period) -> dict:
         "expenses_paise": expenses_total(period.start, period.end),
         "cash_flow_paise": cash_flow(period.start, period.end),
         "collections": payment_collections_summary(period.start, period.end),
+        "inventory_valuation_paise": inventory_valuation_paise(),
+        "gst_output": gst_output_summary(period.start, period.end),
         "sales_count": _count(
             Sale.id, Sale, "business_date", Sale.status, STATUS_COMPLETED, period.start, period.end
         ),

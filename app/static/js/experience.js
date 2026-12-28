@@ -14,6 +14,9 @@ const easeOutCubic = value => 1 - Math.pow(1 - value, 3);
 const CURRENCY_SYMBOLS = { INR: '₹', USD: '$', EUR: '€', GBP: '£' };
 
 function formatMoneyExact(paise, currency) {
+  if (window.BizNovaCurrency) {
+    return window.BizNovaCurrency.formatMoneyPaise(paise, currency || 'INR');
+  }
   const negative = paise < 0n;
   let value = negative ? -paise : paise;
   const whole = value / 100n;

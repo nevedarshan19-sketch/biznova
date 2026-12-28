@@ -2,6 +2,25 @@ from app.extensions import db
 from app.models.base import utcnow
 
 
+SHOP_CATEGORIES = (
+    "Grocery & General Store",
+    "Clothing & Apparel",
+    "Electronics & Mobiles",
+    "Pharmacy & Wellness",
+    "Hardware & Tools",
+    "Stationery & Books",
+    "Cafe & Bakery",
+    "Salon & Beauty",
+    "Jewellery & Gifts",
+    "Home & Furniture",
+    "Automobile & Spares",
+    "Wholesale & Distribution",
+    "Services & Other",
+)
+
+DASHBOARD_LAYOUTS = ("showcase", "balanced", "compact")
+
+
 class BusinessSettings(db.Model):
     """Per-tenant business profile and display preferences."""
 
@@ -21,12 +40,22 @@ class BusinessSettings(db.Model):
     address = db.Column(db.String(300), nullable=True)
     phone = db.Column(db.String(30), nullable=True)
     invoice_prefix = db.Column(db.String(8), nullable=False, default="INV", server_default="INV")
+    category = db.Column(db.String(60), nullable=True)
+    dashboard_layout = db.Column(db.String(24), nullable=False, default="showcase", server_default="showcase")
+    onboarding_completed_at = db.Column(db.DateTime, nullable=True)
+    onboarding_skipped_at = db.Column(db.DateTime, nullable=True)
+    cash_balance_paise = db.Column(db.BigInteger, nullable=True)
+    bank_balance_paise = db.Column(db.BigInteger, nullable=True)
     updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
     __table_args__ = (
         db.CheckConstraint("theme IN ('light', 'dark', 'system')", name="ck_settings_theme"),
         db.CheckConstraint("length(currency) = 3", name="ck_settings_currency"),
         db.CheckConstraint("length(state_code) = 2", name="ck_settings_state_code"),
+        db.CheckConstraint(
+            "dashboard_layout IN ('showcase', 'balanced', 'compact')",
+            name="ck_settings_dashboard_layout",
+        ),
     )
 
     @classmethod
@@ -47,5 +76,6 @@ class BusinessSettings(db.Model):
                 theme="light",
                 state_code="27",
                 invoice_prefix="INV",
+                dashboard_layout="showcase",
             )
         return settings

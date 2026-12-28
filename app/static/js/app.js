@@ -192,6 +192,9 @@
   }
   function formatMoney(value) {
     const currency = document.body.dataset.currency || 'INR';
+    if (window.BizNovaCurrency) {
+      return window.BizNovaCurrency.formatMoneyPaise(value, currency).replace(/^-/, '−');
+    }
     const symbols = { INR: '₹', USD: '$', EUR: '€', GBP: '£' };
     const negative = value < 0n;
     if (negative) value = -value;

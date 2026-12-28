@@ -1,0 +1,222 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui with context %}
+{% block title %}Set up your digital shop{% endblock %}
+{% block head %}
+<script src="{{ url_for('static', filename='js/shop-studio.js') }}" defer></script>
+{% endblock %}
+{% block content %}
+<div class="onboarding-shell" data-onboarding-wizard>
+  <div class="page-heading">
+    <div>
+      <p class="eyebrow">WELCOME TO BIZNOVA · INDIA-FIRST WORKSPACE</p>
+      <h1>Build your digital <span class="accent-dot">shop.</span></h1>
+      <p class="page-description">Upload real photographs of your own shop so every login feels like stepping behind your counter. You can skip any optional step and update everything later.</p>
+    </div>
+    <form method="post" action="/shop/onboarding/skip">
+      {{ ui.csrf() }}
+      <button type="submit" class="btn btn-secondary">Skip for now</button>
+    </form>
+  </div>
+
+  <div class="onboarding-progress" role="tablist" aria-label="Onboarding steps">
+    <button type="button" class="onboarding-step-btn is-active" data-wizard-step role="tab" aria-current="step"><span class="step-num">1</span>Shop identity</button>
+    <button type="button" class="onboarding-step-btn" data-wizard-step role="tab"><span class="step-num">2</span>Logo &amp; main photo</button>
+    <button type="button" class="onboarding-step-btn" data-wizard-step role="tab"><span class="step-num">3</span>Interior &amp; displays</button>
+    <button type="button" class="onboarding-step-btn" data-wizard-step role="tab"><span class="step-num">4</span>360° &amp; finish</button>
+  </div>
+
+  {# Step 1: Business identity & category #}
+  <section class="card form-card onboarding-panel" data-wizard-panel aria-labelledby="onb-step1-title">
+    <p class="eyebrow">STEP 1 OF 4</p>
+    <h2 id="onb-step1-title">Tell us about your business</h2>
+    <p class="muted">Indian Rupees (₹) with lakhs and crores grouping is enabled by default.</p>
+    <form method="post" action="/shop/onboarding/profile" class="form-stack" data-shop-profile-form data-ajax="true" data-advance-on-save="true">
+      {{ ui.csrf() }}
+      <input type="hidden" name="next" value="/shop/onboarding">
+      <div class="form-grid">
+        <label>Shop / business name
+          <input name="business_name" required maxlength="120" value="{{ business.business_name }}" placeholder="e.g. Sharma General Stores">
+        </label>
+        <label>Business category
+          <select name="category">
+            <option value="">Choose a category (optional)</option>
+            {% for cat in categories %}
+            <option value="{{ cat }}" {% if business.category == cat %}selected{% endif %}>{{ cat }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>Phone number (optional)
+          <input name="phone" maxlength="30" value="{{ business.phone or '' }}" placeholder="+91 98765 43210">
+        </label>
+        <label>Default currency
+          <select name="currency">
+            <option value="INR" {% if (business.currency or 'INR') == 'INR' %}selected{% endif %}>INR (₹) — Indian Rupee</option>
+            <option value="USD" {% if business.currency == 'USD' %}selected{% endif %}>USD ($)</option>
+            <option value="EUR" {% if business.currency == 'EUR' %}selected{% endif %}>EUR (€)</option>
+            <option value="GBP" {% if business.currency == 'GBP' %}selected{% endif %}>GBP (£)</option>
+          </select>
+        </label>
+      </div>
+      <label>Shop address (optional)
+        <textarea name="address" maxlength="300" rows="2" placeholder="Street, area, city, state, PIN">{{ business.address or '' }}</textarea>
+      </label>
+      <div class="form-grid">
+        <label>Opening cash in hand (₹, optional)
+          <input name="cash_balance" inputmode="decimal" value="{{ cash_value }}" placeholder="e.g. 25000.00">
+        </label>
+        <label>Opening bank balance (₹, optional)
+          <input name="bank_balance" inputmode="decimal" value="{{ bank_value }}" placeholder="e.g. 125000.00">
+        </label>
+      </div>
+      <p class="drop-status" data-profile-status role="status" aria-live="polite"></p>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary">Save &amp; continue {{ ui.icon('arrow') }}</button>
+        <button type="button" class="btn btn-secondary js-only" data-wizard-next>Skip step</button>
+      </div>
+    </form>
+  </section>
+
+  {# Step 2: Logo & Main storefront photo #}
+  <section class="card form-card onboarding-panel" data-wizard-panel hidden aria-labelledby="onb-step2-title">
+    <p class="eyebrow">STEP 2 OF 4</p>
+    <h2 id="onb-step2-title">Upload your logo &amp; main shop photo</h2>
+    <p class="muted">Drag and drop JPEG, PNG or WEBP photos (up to 7 MB). Adjust framing with the horizontal, vertical and zoom controls.</p>
+    <div class="upload-grid">
+      <div class="drop-card" data-drop-card>
+        <strong>Shop logo</strong>
+        <div class="drop-preview is-logo" data-drop-preview>
+          {% if profile.logo %}<img src="/shop/media/{{ profile.logo.id }}/medium" alt="Current shop logo">{% else %}<span class="muted">Logo preview</span>{% endif %}
+        </div>
+        <form method="post" action="/shop/media/upload" enctype="multipart/form-data" data-kind="logo" class="form-stack">
+          {{ ui.csrf() }}
+          <input type="hidden" name="kind" value="logo">
+          <input type="hidden" name="return_to" value="/shop/onboarding">
+          <input type="file" name="image" accept=".jpg,.jpeg,.png,.webp" required>
+          <div class="drop-progress" data-drop-progress hidden><span></span></div>
+          <p class="drop-status" data-drop-status role="status"></p>
+          <button type="submit" class="btn btn-primary btn-small">{{ 'Replace logo' if profile.logo else 'Upload logo' }}</button>
+        </form>
+        {% if profile.logo %}
+        <form method="post" action="/shop/media/{{ profile.logo.id }}/delete">
+          {{ ui.csrf() }}<input type="hidden" name="return_to" value="/shop/onboarding">
+          <button type="submit" class="btn btn-danger btn-small">Remove logo</button>
+        </form>
+        {% endif %}
+      </div>
+
+      <div class="drop-card" data-drop-card>
+        <strong>Main shop photograph (hero)</strong>
+        <div class="drop-preview" data-drop-preview>
+          {% if profile.hero %}<img src="/shop/media/{{ profile.hero.id }}/medium" alt="Main shop photo">{% else %}<span class="muted">Drop your storefront or counter photo here</span>{% endif %}
+        </div>
+        <form method="post" action="/shop/media/upload" enctype="multipart/form-data" data-kind="hero" class="form-stack">
+          {{ ui.csrf() }}
+          <input type="hidden" name="kind" value="hero">
+          <input type="hidden" name="return_to" value="/shop/onboarding">
+          <input type="text" name="title" maxlength="120" value="{{ business.business_name }}" placeholder="Caption title">
+          <div class="crop-sliders">
+            <label>Horizontal focus<input type="range" name="crop_x" min="0" max="100" value="50"></label>
+            <label>Vertical focus<input type="range" name="crop_y" min="0" max="100" value="50"></label>
+          </div>
+          <label>Zoom<input type="range" name="zoom_pct" min="100" max="180" value="100"></label>
+          <input type="file" name="image" accept=".jpg,.jpeg,.png,.webp" required>
+          <div class="drop-progress" data-drop-progress hidden><span></span></div>
+          <p class="drop-status" data-drop-status role="status"></p>
+          <button type="submit" class="btn btn-primary btn-small">{{ 'Replace main photo' if profile.hero else 'Upload main photo' }}</button>
+        </form>
+      </div>
+    </div>
+    <div class="form-actions">
+      <button type="button" class="btn btn-secondary js-only" data-wizard-prev>{{ ui.icon('back') }}Back</button>
+      <button type="button" class="btn btn-primary js-only" data-wizard-next>Continue {{ ui.icon('arrow') }}</button>
+    </div>
+  </section>
+
+  {# Step 3: Interior & Product Display Gallery #}
+  <section class="card form-card onboarding-panel" data-wizard-panel hidden aria-labelledby="onb-step3-title">
+    <p class="eyebrow">STEP 3 OF 4 · OPTIONAL</p>
+    <h2 id="onb-step3-title">Interior &amp; product display photographs</h2>
+    <p class="muted">Add real aisles, billing counters, shelves or window displays. They power the interactive gallery switcher on your dashboard.</p>
+    <div class="upload-grid">
+      <div class="drop-card" data-drop-card data-reload-on-upload="true">
+        <strong>Interior photograph</strong>
+        <div class="drop-preview" data-drop-preview><span class="muted">Drop interior photo here</span></div>
+        <form method="post" action="/shop/media/upload" enctype="multipart/form-data" data-kind="interior" class="form-stack">
+          {{ ui.csrf() }}
+          <input type="hidden" name="kind" value="interior">
+          <input type="hidden" name="return_to" value="/shop/onboarding">
+          <input type="text" name="title" maxlength="120" placeholder="e.g. Main Billing Counter">
+          <input type="file" name="image" accept=".jpg,.jpeg,.png,.webp" required>
+          <div class="drop-progress" data-drop-progress hidden><span></span></div>
+          <p class="drop-status" data-drop-status role="status"></p>
+          <button type="submit" class="btn btn-primary btn-small">Add interior photo</button>
+        </form>
+      </div>
+
+      <div class="drop-card" data-drop-card data-reload-on-upload="true">
+        <strong>Product display photograph</strong>
+        <div class="drop-preview" data-drop-preview><span class="muted">Drop display / shelf photo here</span></div>
+        <form method="post" action="/shop/media/upload" enctype="multipart/form-data" data-kind="display" class="form-stack">
+          {{ ui.csrf() }}
+          <input type="hidden" name="kind" value="display">
+          <input type="hidden" name="return_to" value="/shop/onboarding">
+          <input type="text" name="title" maxlength="120" placeholder="e.g. Featured Shelf">
+          <input type="file" name="image" accept=".jpg,.jpeg,.png,.webp" required>
+          <div class="drop-progress" data-drop-progress hidden><span></span></div>
+          <p class="drop-status" data-drop-status role="status"></p>
+          <button type="submit" class="btn btn-primary btn-small">Add display photo</button>
+        </form>
+      </div>
+    </div>
+    {% if profile.interior or profile.display %}
+    <div class="studio-gallery-grid">
+      {% for item in profile.interior + profile.display %}
+      <div class="studio-media-card">
+        <div class="studio-media-thumb"><img src="/shop/media/{{ item.id }}/thumb" alt="{{ item.title or item.kind }}"></div>
+        <div class="studio-media-body">
+          <strong>{{ item.title or item.kind|capitalize }}</strong>
+          <form method="post" action="/shop/media/{{ item.id }}/delete">
+            {{ ui.csrf() }}<input type="hidden" name="return_to" value="/shop/onboarding">
+            <button type="submit" class="btn btn-danger btn-small">Remove</button>
+          </form>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    <div class="form-actions">
+      <button type="button" class="btn btn-secondary js-only" data-wizard-prev>{{ ui.icon('back') }}Back</button>
+      <button type="button" class="btn btn-primary js-only" data-wizard-next>Continue {{ ui.icon('arrow') }}</button>
+    </div>
+  </section>
+
+  {# Step 4: Optional genuine 360° panorama & Finish #}
+  <section class="card form-card onboarding-panel" data-wizard-panel hidden aria-labelledby="onb-step4-title">
+    <p class="eyebrow">STEP 4 OF 4 · OPTIONAL</p>
+    <h2 id="onb-step4-title">Optional 360° panorama &amp; launch</h2>
+    <p class="muted">Have a genuine equirectangular 360° panorama (2:1 aspect ratio, width ≥ 1000 px)? Upload it below to unlock drag-to-rotate viewing. Ordinary photos are automatically kept in your interactive gallery and never misrepresented as 360°.</p>
+    <div class="drop-card" data-drop-card data-reload-on-upload="true">
+      <strong>360° Equirectangular Panorama</strong>
+      <div class="drop-preview" data-drop-preview><span class="muted">Drop 2:1 panoramic photo here (optional)</span></div>
+      <form method="post" action="/shop/media/upload" enctype="multipart/form-data" data-kind="panorama" class="form-stack">
+        {{ ui.csrf() }}
+        <input type="hidden" name="kind" value="panorama">
+        <input type="hidden" name="return_to" value="/shop/onboarding">
+        <input type="text" name="title" maxlength="120" placeholder="e.g. Full Shop 360° View">
+        <input type="file" name="image" accept=".jpg,.jpeg,.png,.webp" required>
+        <div class="drop-progress" data-drop-progress hidden><span></span></div>
+        <p class="drop-status" data-drop-status role="status"></p>
+        <button type="submit" class="btn btn-secondary btn-small">Upload 360° panorama</button>
+      </form>
+    </div>
+
+    <div class="form-actions">
+      <button type="button" class="btn btn-secondary js-only" data-wizard-prev>{{ ui.icon('back') }}Back</button>
+      <form method="post" action="/shop/onboarding/complete">
+        {{ ui.csrf() }}
+        <button type="submit" class="btn btn-primary">Enter my digital shop {{ ui.icon('arrow') }}</button>
+      </form>
+    </div>
+  </section>
+</div>
+{% endblock %}

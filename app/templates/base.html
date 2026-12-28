@@ -9,6 +9,8 @@
   <title>{% block title %}Overview{% endblock %} · BizNova</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/immersive.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/shop.css') }}">
+  <script src="{{ url_for('static', filename='js/currency.js') }}" defer></script>
   <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
   {% if not (request.endpoint or '').startswith('auth.') %}
   <script type="module" src="{{ url_for('static', filename='js/experience.js') }}"></script>
@@ -23,10 +25,10 @@
 <div class="drawer-backdrop" data-drawer-backdrop hidden></div>
 <aside class="sidebar no-print" id="sidebar" aria-label="Workspace navigation">
   <div class="sidebar-brand"><a class="brand" href="/" aria-label="BizNova home"><svg class="brand-mark" width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M4 25V7h9c8 0 8 9 1 9H9m5 0c9 0 9 9 0 9H4" stroke="currentColor" stroke-width="3.5"/><path d="m21 3 2 5 5 2-5 2-2 5-2-5-5-2 5-2 2-5Z" fill="#5CE1E6"/></svg><span>biz<span class="brand-nova">nova</span><span class="brand-period">.</span></span></a><button class="icon-button mobile-only js-only" type="button" data-close-drawer aria-label="Close navigation">{{ ui.icon('close') }}</button></div>
-  <div class="workspace-label"><span class="workspace-avatar">{{ (business.business_name or 'B')[:1]|upper }}</span><div><strong title="{{ business.business_name }}">{{ business.business_name }}</strong><small>Business workspace</small></div></div>
+  <div class="workspace-label">{% if shop_logo %}<img class="workspace-avatar workspace-logo-img" src="/shop/media/{{ shop_logo.id }}/thumb" alt="{{ business.business_name }} logo">{% else %}<span class="workspace-avatar">{{ (business.business_name or 'B')[:1]|upper }}</span>{% endif %}<div><strong title="{{ business.business_name }}">{{ business.business_name }}</strong><small>{{ business.category or 'Business workspace' }}</small></div></div>
   <p class="nav-caption">WORKSPACE</p>
   <nav class="main-nav" aria-label="Main">
-  {% set nav_items = [('/', 'Overview', 'dashboard', 'dashboard.view'), ('/products', 'Products', 'box', 'catalog.view'), ('/sales', 'Sales', 'sale', 'sales.view'), ('/returns', 'Returns', 'arrow', 'returns.view'), ('/purchases', 'Purchases', 'purchase', 'purchases.view'), ('/expenses', 'Expenses', 'expense', 'expenses.view'), ('/payments', 'Payments', 'sale', 'payments.view'), ('/gst', 'GST', 'report', 'gst.view'), ('/tally', 'Tally export', 'download', 'tally.view'), ('/reports', 'Reports', 'report', 'reports.view'), ('/insights', 'Insights', 'check', 'insights.view'), ('/team', 'Team', 'shield', 'team.view'), ('/branches', 'Branches', 'box', 'branches.view')] %}
+  {% set nav_items = [('/', 'Overview', 'dashboard', 'dashboard.view'), ('/shop/studio', 'My Shop', 'box', 'settings.manage'), ('/products', 'Products', 'box', 'catalog.view'), ('/sales', 'Sales', 'sale', 'sales.view'), ('/returns', 'Returns', 'arrow', 'returns.view'), ('/purchases', 'Purchases', 'purchase', 'purchases.view'), ('/expenses', 'Expenses', 'expense', 'expenses.view'), ('/payments', 'Payments', 'sale', 'payments.view'), ('/gst', 'GST', 'report', 'gst.view'), ('/tally', 'Tally export', 'download', 'tally.view'), ('/reports', 'Reports', 'report', 'reports.view'), ('/insights', 'Insights', 'check', 'insights.view'), ('/team', 'Team', 'shield', 'team.view'), ('/branches', 'Branches', 'box', 'branches.view')] %}
   {% for href, label, icon, perm in nav_items %}{% if can(perm) %}
   {% set active = request.path == href if href == '/' else request.path.startswith(href) %}<a href="{{ href }}" aria-label="{{ label }}" {% if active %}aria-current="page"{% endif %}>{{ ui.icon(icon) }}<span>{{ label }}</span>{% if active %}<span class="nav-active-dot"></span>{% endif %}</a>
   {% endif %}{% endfor %}

@@ -11,6 +11,9 @@ const CURRENCY_SYMBOLS = { INR: '₹', USD: '$', EUR: '€', GBP: '£' };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 function formatMoney(paise, currency = 'INR') {
+  if (window.BizNovaCurrency) {
+    return window.BizNovaCurrency.formatMoneyPaise(paise, currency);
+  }
   const negative = paise < 0;
   let value = Math.abs(Math.trunc(Number(paise) || 0));
   const whole = Math.floor(value / 100);

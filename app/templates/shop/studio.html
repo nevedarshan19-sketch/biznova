@@ -1,0 +1,236 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui with context %}
+{% block title %}My Shop Studio{% endblock %}
+{% block head %}
+<script src="{{ url_for('static', filename='js/shop-studio.js') }}" defer></script>
+{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <p class="eyebrow">DIGITAL SHOP STUDIO · {{ profile.completion_pct }}% COMPLETE</p>
+    <h1>My Shop<span class="accent-dot">.</span></h1>
+    <p class="page-description">Personalize how <strong>{{ business.business_name }}</strong> looks and feels every time your team signs in. All images are strictly private to your workspace.</p>
+  </div>
+  <a class="btn btn-secondary" href="/">View dashboard {{ ui.icon('arrow') }}</a>
+</div>
+
+<div class="stack">
+  {# Shop identity & layout preference #}
+  <section class="card form-card">
+    <h2>Shop identity, currency &amp; dashboard layout</h2>
+    <form method="post" action="/shop/profile" class="form-stack" data-shop-profile-form data-ajax="true">
+      {{ ui.csrf() }}
+      <div class="form-grid">
+        <label>Shop / business name
+          <input name="business_name" required maxlength="120" value="{{ business.business_name }}">
+        </label>
+        <label>Business category
+          <select name="category">
+            <option value="">Unspecified</option>
+            {% for cat in categories %}
+            <option value="{{ cat }}" {% if business.category == cat %}selected{% endif %}>{{ cat }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>Phone
+          <input name="phone" maxlength="30" value="{{ business.phone or '' }}">
+        </label>
+        <label>Default currency
+          <select name="currency">
+            <option value="INR" {% if (business.currency or 'INR') == 'INR' %}selected{% endif %}>INR (₹) — Indian Rupee</option>
+            <option value="USD" {% if business.currency == 'USD' %}selected{% endif %}>USD ($)</option>
+            <option value="EUR" {% if business.currency == 'EUR' %}selected{% endif %}>EUR (€)</option>
+            <option value="GBP" {% if business.currency == 'GBP' %}selected{% endif %}>GBP (£)</option>
+          </select>
+        </label>
+        <label>Cash in hand (₹, optional)
+          <input name="cash_balance" inputmode="decimal" value="{{ cash_value }}" placeholder="e.g. 25000.00">
+        </label>
+        <label>Bank balance (₹, optional)
+          <input name="bank_balance" inputmode="decimal" value="{{ bank_value }}" placeholder="e.g. 125000.00">
+        </label>
+      </div>
+      <label>Shop address
+        <textarea name="address" maxlength="300" rows="2">{{ business.address or '' }}</textarea>
+      </label>
+      <div>
+        <span class="field-label">Dashboard layout</span>
+        <div class="layout-picker">
+          {% for key, label in [('showcase', 'Showcase hero (recommended)'), ('balanced', 'Balanced view'), ('compact', 'Compact banner')] %}
+          <label class="layout-option">
+            <input type="radio" name="dashboard_layout" value="{{ key }}" {% if (business.dashboard_layout or 'showcase') == key %}checked{% endif %}>
+            <span>{{ label }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </div>
+      <p class="drop-status" data-profile-status role="status" aria-live="polite"></p>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary">Save shop profile</button>
+        <a href="/shop/onboarding?redo=1" class="btn btn-secondary">Launch guided setup</a>
+      </div>
+    </form>
+  </section>
+
+  {# Logo & Hero upload / replace #}
+  <section class="card form-card">
+    <h2>Logo &amp; main storefront photograph</h2>
+    <p class="muted">Uploading a new logo or main photograph automatically replaces the previous one on your dashboard.</p>
+    <div class="upload-grid">
+      <div class="drop-card" data-drop-card data-reload-on-upload="true">
+        <strong>Shop logo</strong>
+        <div class="drop-preview is-logo" data-drop-preview>
+          {% if profile.logo %}<img src="/shop/media/{{ profile.logo.id }}/medium" alt="{{ business.business_name }} logo">{% else %}<span class="muted">No logo</span>{% endif %}
+        </div>
+        <form method="post" action="/shop/media/upload" enctype="multipart/form-data" data-kind="logo" class="form-stack">
+          {{ ui.csrf() }}
+          <input type="hidden" name="kind" value="logo">
+          <input type="hidden" name="return_to" value="/shop/studio">
+          <input type="file" name="image" accept=".jpg,.jpeg,.png,.webp" required>
+          <div class="drop-progress" data-drop-progress hidden><span></span></div>
+          <p class="drop-status" data-drop-status role="status"></p>
+          <button type="submit" class="btn btn-primary btn-small">{{ 'Replace logo' if profile.logo else 'Upload logo' }}</button>
+        </form>
+        {% if profile.logo %}
+        <form method="post" action="/shop/media/{{ profile.logo.id }}/delete">
+          {{ ui.csrf() }}<input type="hidden" name="return_to" value="/shop/studio">
+          <button type="submit" class="btn btn-danger btn-small">Remove logo</button>
+        </form>
+        {% endif %}
+      </div>
+
+      <div class="drop-card" data-drop-card data-reload-on-upload="true">
+        <strong>Main shop photograph (Hero)</strong>
+        <div class="drop-preview" data-drop-preview>
+          {% if profile.hero %}<img src="/shop/media/{{ profile.hero.id }}/medium" alt="Main shop photo" data-crop-x="{{ profile.hero.crop_x }}" data-crop-y="{{ profile.hero.crop_y }}" data-zoom-pct="{{ profile.hero.zoom_pct }}">{% else %}<span class="muted">Upload your real shopfront or counter photo</span>{% endif %}
+        </div>
+        <form method="post" action="/shop/media/upload" enctype="multipart/form-data" data-kind="hero" class="form-stack">
+          {{ ui.csrf() }}
+          <input type="hidden" name="kind" value="hero">
+          <input type="hidden" name="return_to" value="/shop/studio">
+          <input type="text" name="title" maxlength="120" value="{{ profile.hero.title if profile.hero and profile.hero.title else business.business_name }}" placeholder="Display title">
+          <input type="text" name="caption" maxlength="240" value="{{ profile.hero.caption if profile.hero and profile.hero.caption else '' }}" placeholder="Short welcome caption">
+          <div class="crop-sliders">
+            <label>Focus X<input type="range" name="crop_x" min="0" max="100" value="{{ profile.hero.crop_x if profile.hero else 50 }}"></label>
+            <label>Focus Y<input type="range" name="crop_y" min="0" max="100" value="{{ profile.hero.crop_y if profile.hero else 50 }}"></label>
+          </div>
+          <label>Zoom<input type="range" name="zoom_pct" min="100" max="180" value="{{ profile.hero.zoom_pct if profile.hero else 100 }}"></label>
+          <input type="file" name="image" accept=".jpg,.jpeg,.png,.webp" required>
+          <div class="drop-progress" data-drop-progress hidden><span></span></div>
+          <p class="drop-status" data-drop-status role="status"></p>
+          <button type="submit" class="btn btn-primary btn-small">{{ 'Replace main photo' if profile.hero else 'Upload main photo' }}</button>
+        </form>
+        {% if profile.hero %}
+        <form method="post" action="/shop/media/{{ profile.hero.id }}/delete">
+          {{ ui.csrf() }}<input type="hidden" name="return_to" value="/shop/studio">
+          <button type="submit" class="btn btn-danger btn-small">Remove main photo</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+
+  {# Gallery uploads #}
+  <section class="card form-card">
+    <h2>Interior &amp; product display gallery</h2>
+    <p class="muted">Upload up to {{ profile.limits.interior }} interior photos and {{ profile.limits.display }} product display photos.</p>
+    <div class="upload-grid">
+      <div class="drop-card" data-drop-card data-reload-on-upload="true">
+        <strong>Add interior photo</strong>
+        <div class="drop-preview" data-drop-preview><span class="muted">Drop interior photo</span></div>
+        <form method="post" action="/shop/media/upload" enctype="multipart/form-data" data-kind="interior" class="form-stack">
+          {{ ui.csrf() }}
+          <input type="hidden" name="kind" value="interior">
+          <input type="hidden" name="return_to" value="/shop/studio">
+          <input type="text" name="title" maxlength="120" placeholder="Title (e.g. Cash Counter)">
+          <input type="file" name="image" accept=".jpg,.jpeg,.png,.webp" required>
+          <div class="drop-progress" data-drop-progress hidden><span></span></div>
+          <p class="drop-status" data-drop-status role="status"></p>
+          <button type="submit" class="btn btn-primary btn-small">Upload interior photo</button>
+        </form>
+      </div>
+
+      <div class="drop-card" data-drop-card data-reload-on-upload="true">
+        <strong>Add product display photo</strong>
+        <div class="drop-preview" data-drop-preview><span class="muted">Drop display photo</span></div>
+        <form method="post" action="/shop/media/upload" enctype="multipart/form-data" data-kind="display" class="form-stack">
+          {{ ui.csrf() }}
+          <input type="hidden" name="kind" value="display">
+          <input type="hidden" name="return_to" value="/shop/studio">
+          <input type="text" name="title" maxlength="120" placeholder="Title (e.g. Electronics Rack)">
+          <input type="file" name="image" accept=".jpg,.jpeg,.png,.webp" required>
+          <div class="drop-progress" data-drop-progress hidden><span></span></div>
+          <p class="drop-status" data-drop-status role="status"></p>
+          <button type="submit" class="btn btn-primary btn-small">Upload display photo</button>
+        </form>
+      </div>
+    </div>
+
+    {% if profile.gallery %}
+    <div class="studio-gallery-grid">
+      {% for item in profile.gallery %}
+      <article class="studio-media-card" data-media-editor>
+        <div class="studio-media-thumb">
+          <img src="/shop/media/{{ item.id }}/thumb" alt="{{ item.title or item.kind }}">
+        </div>
+        <div class="studio-media-body">
+          <span class="badge badge-neutral">{{ item.kind|capitalize }} · {{ item.width }}×{{ item.height }}</span>
+          <form method="post" action="/shop/media/{{ item.id }}/update" class="form-stack">
+            {{ ui.csrf() }}
+            <input type="text" name="title" maxlength="120" value="{{ item.title or '' }}" placeholder="Title">
+            <div class="crop-sliders">
+              <label>X<input type="range" name="crop_x" min="0" max="100" value="{{ item.crop_x }}"></label>
+              <label>Y<input type="range" name="crop_y" min="0" max="100" value="{{ item.crop_y }}"></label>
+            </div>
+            <label>Zoom<input type="range" name="zoom_pct" min="100" max="180" value="{{ item.zoom_pct }}"></label>
+            <button type="submit" class="btn btn-secondary btn-small">Save framing</button>
+          </form>
+          <form method="post" action="/shop/media/{{ item.id }}/delete">
+            {{ ui.csrf() }}<input type="hidden" name="return_to" value="/shop/studio">
+            <button type="submit" class="btn btn-danger btn-small">Remove</button>
+          </form>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </section>
+
+  {# Genuine 360° Panoramas #}
+  <section class="card form-card">
+    <h2>Genuine 360° panoramas (optional)</h2>
+    <p class="muted">Only equirectangular panoramic images (width ≥ 1000 px, width:height ≥ 1.8:1) are accepted here. Ordinary images are rejected with a helpful prompt so non-panoramic photos are never falsely presented as 360°.</p>
+    <div class="drop-card" data-drop-card data-reload-on-upload="true">
+      <strong>Upload 360° equirectangular image</strong>
+      <div class="drop-preview" data-drop-preview><span class="muted">2:1 panorama recommended</span></div>
+      <form method="post" action="/shop/media/upload" enctype="multipart/form-data" data-kind="panorama" class="form-stack">
+        {{ ui.csrf() }}
+        <input type="hidden" name="kind" value="panorama">
+        <input type="hidden" name="return_to" value="/shop/studio">
+        <input type="text" name="title" maxlength="120" placeholder="e.g. Store Interior 360°">
+        <input type="file" name="image" accept=".jpg,.jpeg,.png,.webp" required>
+        <div class="drop-progress" data-drop-progress hidden><span></span></div>
+        <p class="drop-status" data-drop-status role="status"></p>
+        <button type="submit" class="btn btn-primary btn-small">Upload panorama</button>
+      </form>
+    </div>
+    {% if profile.panoramas %}
+    <div class="studio-gallery-grid">
+      {% for item in profile.panoramas %}
+      <article class="studio-media-card">
+        <div class="studio-media-thumb"><img src="/shop/media/{{ item.id }}/thumb" alt="{{ item.title or '360 Panorama' }}"></div>
+        <div class="studio-media-body">
+          <span class="badge badge-success">360° Verified · {{ item.width }}×{{ item.height }}</span>
+          <strong>{{ item.title or 'Shop Panorama' }}</strong>
+          <form method="post" action="/shop/media/{{ item.id }}/delete">
+            {{ ui.csrf() }}<input type="hidden" name="return_to" value="/shop/studio">
+            <button type="submit" class="btn btn-danger btn-small">Remove</button>
+          </form>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

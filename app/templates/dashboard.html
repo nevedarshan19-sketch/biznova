@@ -1,11 +1,218 @@
 {% extends 'base.html' %}
 {% import '_ui.html' as ui with context %}
 {% block title %}Overview{% endblock %}
+{% block head %}
+<script src="{{ url_for('static', filename='js/shop-showcase.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/money-counter.js') }}" defer></script>
+{% endblock %}
 {% block content %}
-<div class="page-heading"><div><p class="eyebrow">THE BIG PICTURE <span class="eyebrow-dot"></span> {{ today.strftime('%A, %d %b') }}</p><h1>Business overview<span class="accent-dot">.</span></h1><p class="page-description">Less guesswork. More clarity. Here’s where your business stands.</p></div><a class="btn btn-primary" href="/sales/new">{{ ui.icon('plus') }}Record sale</a></div>
+{# TOP: Personalized shop identity, welcome message, date & actions #}
+<header class="shop-welcome-bar">
+  <div class="shop-welcome-identity">
+    <div class="shop-logo-frame" aria-hidden="true">
+      {% if shop.logo %}
+      <img src="/shop/media/{{ shop.logo.id }}/thumb" alt="{{ business.business_name }} logo">
+      {% else %}
+      {{ (business.business_name or 'B')[:1]|upper }}
+      {% endif %}
+    </div>
+    <div class="shop-welcome-copy">
+      <p class="eyebrow">
+        {% if business.category %}<span class="shop-category-pill">{{ business.category }}</span>{% else %}YOUR DIGITAL SHOP{% endif %}
+        <span class="eyebrow-dot"></span> {{ today.strftime('%A, %d %b %Y') }}
+      </p>
+      <h1>Welcome back to {{ business.business_name }}<span class="accent-dot">.</span></h1>
+      <p class="page-description">Your shop at a glance. All figures shown in {{ business.currency }}.</p>
+    </div>
+  </div>
+  <div class="shop-welcome-actions">
+    {% if can('settings.manage') %}
+    <a class="btn btn-secondary" href="/shop/studio">{{ ui.icon('settings') }}My Shop</a>
+    {% endif %}
+    <a class="btn btn-primary" href="/sales/new">{{ ui.icon('plus') }}Record sale</a>
+  </div>
+</header>
+
+{% if can('settings.manage') and shop.needs_onboarding_prompt %}
+<div class="onboarding-prompt no-print" role="region" aria-label="Personalize your shop">
+  <div>
+    <strong>Make BizNova feel like your own shop</strong>
+    <p class="muted">Upload your logo, real storefront photo, interior gallery or a 360° panorama — takes less than 2 minutes.</p>
+  </div>
+  <div class="onboarding-prompt-actions">
+    <a class="btn btn-primary btn-small" href="/shop/onboarding">Set up my shop {{ ui.icon('arrow') }}</a>
+    <form method="post" action="/shop/onboarding/skip">
+      {{ ui.csrf() }}
+      <button type="submit" class="btn btn-secondary btn-small">Maybe later</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
 {{ ui.error_summary() }}
+
+{# MAIN: Personalized Interactive Shop Showcase (uses ONLY owner's real uploaded photos) #}
+<section class="shop-showcase {% if business.dashboard_layout == 'compact' %}is-compact{% endif %}" data-shop-showcase {% if shop.has_photos %}data-shop-views='{{ {'business_name': business.business_name, 'gallery': shop.gallery_json, 'panoramas': shop.panoramas_json}|tojson }}'{% endif %} aria-label="Personalized view of {{ business.business_name }}">
+  {% if shop.has_photos %}
+  {% set all_views = shop.gallery + shop.panoramas %}
+  <div class="shop-stage-viewport" data-stage-viewport>
+    <div class="shop-stage-layer" data-stage-layer>
+      {% set first_view = all_views[0] %}
+      <img src="/shop/media/{{ first_view.id }}/medium" alt="{{ first_view.title or business.business_name }}" data-crop-x="{{ first_view.crop_x }}" data-crop-y="{{ first_view.crop_y }}" data-zoom-pct="{{ first_view.zoom_pct }}">
+    </div>
+    <div class="shop-stage-scrim" aria-hidden="true"></div>
+    <div data-stage-hotspots></div>
+    <div class="shop-stage-overlay-top">
+      <span class="shop-view-badge {% if first_view.is_genuine_panorama %}is-pano{% endif %}" data-stage-badge>
+        {{ '360° Panorama · Drag to rotate' if first_view.is_genuine_panorama else (first_view.kind|capitalize ~ ' photo') }}
+      </span>
+      <div class="shop-controls-group">
+        {% if all_views|length > 1 %}
+        <button type="button" class="shop-ctrl-btn js-only" data-stage-prev aria-label="Previous shop photo">‹ Prev</button>
+        <button type="button" class="shop-ctrl-btn js-only" data-stage-next aria-label="Next shop photo">Next ›</button>
+        {% endif %}
+        <button type="button" class="shop-ctrl-btn js-only" data-stage-zoom aria-pressed="false">Zoom</button>
+        <button type="button" class="shop-ctrl-btn js-only" data-stage-fullscreen>Fullscreen</button>
+      </div>
+    </div>
+    <div class="shop-stage-overlay-bottom">
+      <div class="shop-stage-caption">
+        <h2 data-stage-title>{{ first_view.title or business.business_name }}</h2>
+        <p data-stage-caption>{{ first_view.caption or 'Your shop at a glance.' }}</p>
+      </div>
+      {% if can('settings.manage') %}
+      <a class="shop-ctrl-btn" href="/shop/studio">Manage photos</a>
+      {% endif %}
+    </div>
+  </div>
+  {% if all_views|length > 1 %}
+  <div class="shop-thumb-strip" role="tablist" aria-label="Shop photographs">
+    {% for view in all_views %}
+    <button type="button" class="shop-thumb-btn {% if loop.first %}is-active{% endif %}" data-stage-thumb role="tab" aria-selected="{{ 'true' if loop.first else 'false' }}" aria-label="Show {{ view.title or view.kind }}">
+      <img src="/shop/media/{{ view.id }}/thumb" alt="{{ view.title or view.kind }}">
+      {% if view.is_genuine_panorama %}<span class="shop-thumb-tag">360°</span>{% endif %}
+    </button>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% else %}
+  <div class="shop-empty-stage">
+    <div>
+      <p class="eyebrow eyebrow-mint">YOUR REAL STOREFRONT BELONGS HERE</p>
+      <h2>Enter {{ business.business_name }}</h2>
+      <p>We never replace your shop with generic stock images. Add your actual storefront, interior counters, product displays or a 360° panorama to make this dashboard uniquely yours.</p>
+      <div class="shop-empty-chips">
+        <span>Storefront hero</span>
+        <span>Interior gallery</span>
+        <span>Product displays</span>
+        <span>Genuine 360° support</span>
+      </div>
+    </div>
+    {% if can('settings.manage') %}
+    <a class="btn btn-primary" href="/shop/onboarding">Upload shop photos {{ ui.icon('arrow') }}</a>
+    {% endif %}
+  </div>
+  {% endif %}
+</section>
+
 <div class="section-toolbar"><div class="period-label">{{ ui.icon('calendar') }}<span>{{ period.start.strftime('%d %b %Y') }} – {{ period.end.strftime('%d %b %Y') }}</span></div>{{ ui.period_filter() }}</div>
 
+{# Primary INR Financial Metrics #}
+<section class="metrics-grid" aria-label="Financial overview for selected period">
+<article class="metric-card metric-featured" data-tilt data-tilt-strength="0.35"><div class="metric-label">Sales revenue<span class="metric-icon">{{ ui.icon('up') }}</span></div><p class="metric-value" data-count-paise="{{ data.revenue_paise }}" data-count-currency="{{ business.currency }}">{{ data.revenue_paise|money }}</p><div class="metric-bottom"><span>{{ data.sales_count }} completed {{ 'sale' if data.sales_count == 1 else 'sales' }}</span><a href="/sales?period=custom&amp;from={{ period.start }}&amp;to={{ period.end }}" aria-label="View sales for this period">{{ ui.icon('arrow') }}</a></div></article>
+<article class="metric-card" data-tilt data-tilt-strength="0.35"><div class="metric-label">Purchase spending<span class="metric-icon">{{ ui.icon('purchase') }}</span></div><p class="metric-value" data-count-paise="{{ data.purchases_paise }}" data-count-currency="{{ business.currency }}">{{ data.purchases_paise|money }}</p><div class="metric-bottom"><span>Inventory purchases</span><a href="/purchases?period=custom&amp;from={{ period.start }}&amp;to={{ period.end }}" aria-label="View purchases for this period">{{ ui.icon('arrow') }}</a></div></article>
+<article class="metric-card" data-tilt data-tilt-strength="0.35"><div class="metric-label">Operating expenses<span class="metric-icon">{{ ui.icon('expense') }}</span></div><p class="metric-value" data-count-paise="{{ data.expenses_paise }}" data-count-currency="{{ business.currency }}">{{ data.expenses_paise|money }}</p><div class="metric-bottom"><span>Recorded business costs</span><a href="/expenses?period=custom&amp;from={{ period.start }}&amp;to={{ period.end }}" aria-label="View expenses for this period">{{ ui.icon('arrow') }}</a></div></article>
+<article class="metric-card" data-tilt data-tilt-strength="0.35"><div class="metric-label">Recorded cash flow<span class="metric-icon">{{ ui.icon('report') }}</span></div><p class="metric-value {% if data.cash_flow_paise < 0 %}text-danger{% else %}text-teal{% endif %}" data-count-paise="{{ data.cash_flow_paise }}" data-count-currency="{{ business.currency }}">{{ data.cash_flow_paise|money }}</p><div class="metric-bottom"><span>Revenue − purchases − expenses</span></div></article>
+</section>
+
+{# India-First Financial Position: Cash, Bank, Inventory Valuation, GST Output & Receivables #}
+<section class="fin-position-grid" aria-label="Cash, bank, inventory and GST position">
+  <div class="fin-pos-card">
+    <small>Cash in hand</small>
+    <strong data-cash-balance-display>{% if business.cash_balance_paise is not none %}{{ business.cash_balance_paise|money }}{% else %}Not set{% endif %}</strong>
+    <span>{% if can('settings.manage') %}<a href="/shop/studio">Update balance</a>{% else %}Owner-recorded counter cash{% endif %}</span>
+  </div>
+  <div class="fin-pos-card">
+    <small>Bank balance</small>
+    <strong>{% if business.bank_balance_paise is not none %}{{ business.bank_balance_paise|money }}{% else %}Not set{% endif %}</strong>
+    <span>{% if can('settings.manage') %}<a href="/shop/studio">Update balance</a>{% else %}Owner-recorded bank balance{% endif %}</span>
+  </div>
+  <div class="fin-pos-card">
+    <small>Inventory valuation</small>
+    <strong>{{ data.inventory_valuation_paise|money }}</strong>
+    <span>At purchase cost · {{ data.active_products }} active SKUs</span>
+  </div>
+  <div class="fin-pos-card">
+    <small>Output GST (period)</small>
+    <strong>{{ data.gst_output.total_gst_paise|money }}</strong>
+    <span>CGST {{ data.gst_output.cgst_paise|money }} · SGST {{ data.gst_output.sgst_paise|money }}</span>
+  </div>
+  <div class="fin-pos-card">
+    <small>Outstanding receivables</small>
+    <strong>{{ data.collections.outstanding_paise|money }}</strong>
+    <span>{{ data.collections.pending_invoices }} unpaid · {{ data.collections.partially_paid_invoices }} partial</span>
+  </div>
+</section>
+
+<div class="notice notice-info"><div>{{ ui.icon('sale') }}</div><div><strong>Payments collected this period: {{ data.collections.collected_paise|money }}</strong><p>Net of refunds. Current outstanding invoice balance: <strong>{{ data.collections.outstanding_paise|money }}</strong> across {{ data.collections.pending_invoices }} unpaid and {{ data.collections.partially_paid_invoices }} partially paid invoice{{ '' if data.collections.partially_paid_invoices == 1 else 's' }}. <a href="/payments">Open manual reconciliation</a></p></div></div>
+<p class="context-note">{{ ui.icon('info') }}Cash flow is not profit. Recorded transactions are assumed settled; voided records are excluded.</p>
+
+{# 3D Indian Rupee Money Counter Widget #}
+<section class="money-counter-card no-print" data-money-counter aria-labelledby="mc-title">
+  <div class="mc-head">
+    <div>
+      <p class="eyebrow eyebrow-mint">INDIA-FIRST CASH TILL</p>
+      <h2 id="mc-title">3D Indian Rupee Money Counter</h2>
+      <p>Enter note counts for ₹500, ₹200, ₹100, ₹50, ₹20 and ₹10 to tally your counter cash with exact en-IN formatting.</p>
+    </div>
+    <div class="mc-actions">
+      <button type="button" class="btn btn-primary btn-small js-only" data-mc-count>Count cash</button>
+      <button type="button" class="btn btn-secondary btn-small js-only" data-mc-reset>Reset</button>
+    </div>
+  </div>
+  <div class="mc-body">
+    <div class="mc-rows">
+      {% for denom in [500, 200, 100, 50, 20, 10] %}
+      <div class="mc-row">
+        <div class="mc-note-chip mc-note-{{ denom }}">₹{{ denom }}</div>
+        <div class="mc-row-controls">
+          <div class="mc-input-line">
+            <label class="sr-only" for="mc-{{ denom }}">Count of ₹{{ denom }} notes</label>
+            <input id="mc-{{ denom }}" type="number" min="0" max="100000" step="1" value="0" data-mc-input="{{ denom }}">
+            <button type="button" class="mc-bump js-only" data-mc-denom="{{ denom }}" data-mc-bump="1">+1</button>
+            <button type="button" class="mc-bump js-only" data-mc-denom="{{ denom }}" data-mc-bump="10">+10</button>
+          </div>
+          <span class="mc-subtotal" data-mc-sub="{{ denom }}">0 × ₹{{ denom }} = ₹0</span>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="mc-machine" data-mc-machine>
+      <div class="mc-display">
+        <small>Live counted total (INR)</small>
+        <p class="mc-total" data-mc-total>₹0</p>
+        <div class="mc-meta"><span data-mc-notes>0 notes</span> <span data-mc-units></span></div>
+      </div>
+      <div class="mc-stacks-stage" aria-hidden="true">
+        {% for denom in [500, 200, 100, 50, 20, 10] %}
+        <div class="mc-stack-col">
+          <div class="mc-stack-bar mc-note-{{ denom }}" data-mc-stack="{{ denom }}"></div>
+          <span>₹{{ denom }}</span>
+        </div>
+        {% endfor %}
+      </div>
+      {% if can('settings.manage') %}
+      <div class="mc-actions">
+        <button type="button" class="btn btn-secondary btn-small js-only" data-mc-save-cash="/shop/profile" data-csrf="{{ csrf_token() }}" data-business-name="{{ business.business_name }}">Save as Cash in hand</button>
+        <span class="mc-meta" data-mc-save-status role="status" aria-live="polite"></span>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+  <p class="mc-disclaimer">Illustrative color-coded note stacks only — not genuine currency artwork and not intended for printing.</p>
+</section>
+
+{# 3D Revenue Cockpit (preserved real-data daily sales bars) #}
 {% set trend_high = data.trend|map(attribute='value_paise')|max if data.trend else 0 %}
 {% set trend_scale = trend_high if trend_high > 0 else 1 %}
 {% set trend_count = data.trend|length %}
@@ -55,14 +262,6 @@
   </div>
 </section>
 
-<section class="metrics-grid" aria-label="Financial overview for selected period">
-<article class="metric-card metric-featured" data-tilt data-tilt-strength="0.35"><div class="metric-label">Sales revenue<span class="metric-icon">{{ ui.icon('up') }}</span></div><p class="metric-value" data-count-paise="{{ data.revenue_paise }}" data-count-currency="{{ business.currency }}">{{ data.revenue_paise|money }}</p><div class="metric-bottom"><span>{{ data.sales_count }} completed {{ 'sale' if data.sales_count == 1 else 'sales' }}</span><a href="/sales?period=custom&amp;from={{ period.start }}&amp;to={{ period.end }}" aria-label="View sales for this period">{{ ui.icon('arrow') }}</a></div></article>
-<article class="metric-card" data-tilt data-tilt-strength="0.35"><div class="metric-label">Purchase spending<span class="metric-icon">{{ ui.icon('purchase') }}</span></div><p class="metric-value" data-count-paise="{{ data.purchases_paise }}" data-count-currency="{{ business.currency }}">{{ data.purchases_paise|money }}</p><div class="metric-bottom"><span>Inventory purchases</span><a href="/purchases?period=custom&amp;from={{ period.start }}&amp;to={{ period.end }}" aria-label="View purchases for this period">{{ ui.icon('arrow') }}</a></div></article>
-<article class="metric-card" data-tilt data-tilt-strength="0.35"><div class="metric-label">Operating expenses<span class="metric-icon">{{ ui.icon('expense') }}</span></div><p class="metric-value" data-count-paise="{{ data.expenses_paise }}" data-count-currency="{{ business.currency }}">{{ data.expenses_paise|money }}</p><div class="metric-bottom"><span>Recorded business costs</span><a href="/expenses?period=custom&amp;from={{ period.start }}&amp;to={{ period.end }}" aria-label="View expenses for this period">{{ ui.icon('arrow') }}</a></div></article>
-<article class="metric-card" data-tilt data-tilt-strength="0.35"><div class="metric-label">Recorded cash flow<span class="metric-icon">{{ ui.icon('report') }}</span></div><p class="metric-value {% if data.cash_flow_paise < 0 %}text-danger{% else %}text-teal{% endif %}" data-count-paise="{{ data.cash_flow_paise }}" data-count-currency="{{ business.currency }}">{{ data.cash_flow_paise|money }}</p><div class="metric-bottom"><span>Revenue − purchases − expenses</span></div></article>
-</section>
-<div class="notice notice-info"><div>{{ ui.icon('sale') }}</div><div><strong>Payments collected this period: {{ data.collections.collected_paise|money }}</strong><p>Net of refunds. Current outstanding invoice balance: <strong>{{ data.collections.outstanding_paise|money }}</strong> across {{ data.collections.pending_invoices }} unpaid and {{ data.collections.partially_paid_invoices }} partially paid invoice{{ '' if data.collections.partially_paid_invoices == 1 else 's' }}. <a href="/payments">Open manual reconciliation</a></p></div></div>
-<p class="context-note">{{ ui.icon('info') }}Cash flow is not profit. Recorded transactions are assumed settled; voided records are excluded.</p>
 <div class="dashboard-main-grid">
 <section class="card chart-card"><div class="card-heading"><div><p class="eyebrow">PERFORMANCE</p><h2>Revenue over time</h2><p class="muted">Your daily sales, at a glance.</p></div><span class="chart-legend"><span></span>Sales revenue</span></div><div class="chart-wrap">{{ ui.trend(data.trend) }}</div></section>
 <section class="card inventory-pulse"><div class="card-heading"><div><p class="eyebrow">RIGHT NOW</p><h2>Inventory pulse</h2></div>{{ ui.icon('box') }}</div><a href="/products?status=active" class="inventory-total"><strong data-count-int="{{ data.active_products }}">{{ data.active_products }}</strong><span>Active products {{ ui.icon('arrow') }}</span></a><div class="inventory-stats"><a href="/products?stock=low"><span class="status-dot warning-dot"></span><span>Low stock <small>Includes out of stock</small></span><strong data-count-int="{{ data.low_stock_count }}">{{ data.low_stock_count }}</strong></a><a href="/products?stock=out"><span class="status-dot danger-dot"></span><span>Out of stock</span><strong data-count-int="{{ data.out_of_stock_count }}">{{ data.out_of_stock_count }}</strong></a></div><p class="hint">Current snapshot, not the selected date range.</p><a class="btn btn-secondary full-width" href="/products">Manage inventory {{ ui.icon('arrow') }}</a></section>
