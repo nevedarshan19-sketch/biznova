@@ -71,6 +71,15 @@ class Config:
     UPLOAD_DIR = os.environ.get("UPLOAD_DIR", str(BASE_DIR / "instance" / "uploads"))
     AI_PROVIDER_URL = os.environ.get("AI_PROVIDER_URL", "")
     AI_PROVIDER_API_KEY = os.environ.get("AI_PROVIDER_API_KEY", "")
+    # --- Optional AI business assistant (server-side only; never exposed to templates) ---
+    AI_ASSISTANT_ENABLED = os.environ.get("AI_ASSISTANT_ENABLED", "true").lower() == "true"
+    AI_PROVIDER = (os.environ.get("AI_PROVIDER") or "openai-compatible").strip()
+    AI_API_KEY = (os.environ.get("AI_API_KEY") or os.environ.get("AI_PROVIDER_API_KEY") or "").strip()
+    AI_MODEL = (os.environ.get("AI_MODEL") or "gpt-4o-mini").strip()
+    AI_BASE_URL = (os.environ.get("AI_BASE_URL") or os.environ.get("AI_PROVIDER_URL") or "").strip()
+    AI_TIMEOUT_SECONDS = int(os.environ.get("AI_TIMEOUT_SECONDS", "20"))
+    ASSISTANT_RATE_LIMIT = int(os.environ.get("ASSISTANT_RATE_LIMIT", "30"))
+    ASSISTANT_RATE_WINDOW_SECONDS = int(os.environ.get("ASSISTANT_RATE_WINDOW_SECONDS", "60"))
     DEBUG = False
 
 

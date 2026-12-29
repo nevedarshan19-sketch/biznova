@@ -1,0 +1,39 @@
+{% import '_ui.html' as ui with context %}
+<div class="assistant-root no-print" data-assistant data-status-url="/assistant/status" data-chat-url="/assistant/chat" data-open="false" data-minimized="false">
+  <button type="button" class="assistant-launcher" data-assistant-launcher aria-controls="assistant-panel" aria-expanded="false" aria-label="Open BizNova AI assistant">
+    <span class="assistant-launcher-glow" aria-hidden="true"></span>
+    {{ ui.icon('sparkles') }}
+    <span class="assistant-launcher-label">Ask BizNova</span>
+  </button>
+  <section class="assistant-panel" id="assistant-panel" data-assistant-panel role="dialog" aria-labelledby="assistant-title" hidden>
+    <header class="assistant-header">
+      <div class="assistant-identity">
+        <span class="assistant-avatar" aria-hidden="true">{{ ui.icon('sparkles') }}</span>
+        <div>
+          <h2 id="assistant-title">BizNova Assistant</h2>
+          <p class="assistant-subtitle" data-assistant-subtitle>Read-only business helper</p>
+        </div>
+      </div>
+      <div class="assistant-header-actions">
+        <button type="button" class="assistant-icon-btn" data-assistant-tts aria-pressed="true" aria-label="Read answers aloud" title="Read answers aloud">{{ ui.icon('volume') }}</button>
+        <button type="button" class="assistant-icon-btn" data-assistant-minimize aria-expanded="true" aria-label="Minimize assistant" title="Minimize">{{ ui.icon('minimize') }}</button>
+        <button type="button" class="assistant-icon-btn" data-assistant-close aria-label="Close assistant" title="Close">{{ ui.icon('close') }}</button>
+      </div>
+    </header>
+    <div class="assistant-config" data-assistant-config role="status" hidden></div>
+    <div class="assistant-messages" data-assistant-messages role="log" aria-live="polite" aria-relevant="additions text" tabindex="0">
+      <div class="assistant-message assistant-message-bot">
+        <p>Hi! I'm the BizNova Assistant. Ask about your sales, cash collections, stock, outstanding invoices or GST — or how to do something in BizNova. I only read your data and never change records.</p>
+        <span class="assistant-meta">BizNova guide</span>
+      </div>
+    </div>
+    <div class="assistant-quick" data-assistant-quick aria-label="Suggested questions"></div>
+    <form class="assistant-form" data-assistant-form autocomplete="off" novalidate>
+      <label class="sr-only" for="assistant-input">Ask the BizNova assistant</label>
+      <input id="assistant-input" class="assistant-input" data-assistant-input type="text" name="message" maxlength="500" placeholder="Ask about sales, cash, stock or how-to…" enterkeyhint="send" autocapitalize="sentences">
+      <button type="button" class="assistant-round-btn assistant-mic" data-assistant-mic aria-pressed="false" aria-label="Start voice input" title="Ask by voice">{{ ui.icon('mic') }}</button>
+      <button type="submit" class="assistant-round-btn assistant-send" data-assistant-send aria-label="Send question" title="Send">{{ ui.icon('send') }}</button>
+    </form>
+    <p class="assistant-footnote" data-assistant-voice-status aria-live="polite">Voice input uses your browser microphone; text chat always works.</p>
+  </section>
+</div>

@@ -12,6 +12,13 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/shop.css') }}">
   <script src="{{ url_for('static', filename='js/currency.js') }}" defer></script>
   <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+  {% if current_user %}
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  {% if can('assistant.view') %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/assistant.css') }}">
+  <script src="{{ url_for('static', filename='js/assistant.js') }}" defer></script>
+  {% endif %}
+  {% endif %}
   {% if not (request.endpoint or '').startswith('auth.') %}
   <script type="module" src="{{ url_for('static', filename='js/experience.js') }}"></script>
   {% endif %}
@@ -49,5 +56,6 @@
   </main>
 </div>
 <div class="loading-bar" id="loading-bar" hidden role="status" aria-live="polite"><span class="sr-only">Saving. Please wait.</span></div>
+{% if current_user and can('assistant.view') %}{% include '_assistant.html' %}{% endif %}
 </body>
 </html>

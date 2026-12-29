@@ -21,22 +21,22 @@ ROLE_PERMISSIONS = {
         "expenses.view", "expenses.manage", "reports.view", "returns.view", "returns.manage",
         "payments.view", "payments.manage", "payments.refund", "gst.view", "gst.export",
         "tally.view", "tally.export", "insights.view", "branches.view",
-        "team.view", "branches.manage",
+        "team.view", "branches.manage", "assistant.view",
     },
     ACCOUNTANT: {
         "dashboard.view", "catalog.view", "sales.view", "purchases.view", "purchases.manage",
         "purchases.void", "expenses.view", "expenses.manage", "reports.view", "returns.view",
         "payments.view", "payments.refund", "gst.view", "gst.export", "tally.view",
-        "tally.export", "insights.view", "branches.view",
+        "tally.export", "insights.view", "branches.view", "assistant.view",
     },
     CASHIER: {
         "dashboard.view", "catalog.view", "sales.view", "sales.manage", "returns.view",
-        "returns.manage", "payments.view", "payments.manage", "branches.view",
+        "returns.manage", "payments.view", "payments.manage", "branches.view", "assistant.view",
     },
     INVENTORY: {
         "dashboard.view", "catalog.view", "catalog.manage", "purchases.view",
         "purchases.manage", "purchases.void", "reports.view", "returns.view",
-        "gst.view", "insights.view", "branches.view",
+        "gst.view", "insights.view", "branches.view", "assistant.view",
     },
 }
 

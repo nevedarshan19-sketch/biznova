@@ -79,9 +79,10 @@ def create_app(config_name=None, test_config=None):
     from app.blueprints.tally import bp as tally_bp
     from app.blueprints.insights import bp as insights_bp
     from app.blueprints.shop import bp as shop_bp
+    from app.blueprints.assistant import bp as assistant_bp
     for bp in (auth_bp, dashboard_bp, products_bp, sales_bp, purchases_bp, expenses_bp,
                reports_bp, settings_bp, workspace_bp, payments_bp, webhooks_bp,
-               returns_bp, gst_bp, tally_bp, insights_bp, shop_bp):
+               returns_bp, gst_bp, tally_bp, insights_bp, shop_bp, assistant_bp):
         app.register_blueprint(bp)
 
     @app.before_request
@@ -197,7 +198,9 @@ def create_app(config_name=None, test_config=None):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "same-origin"
-        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        # Microphone is allowed for this origin only so the in-app voice assistant
+        # can request speech input; camera and geolocation stay disabled.
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=()"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; script-src 'self'; style-src 'self'; "
             "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"

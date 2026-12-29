@@ -24,6 +24,12 @@
 {% elif name == 'calendar' %}<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4 M17 3v4 M3 11h18 M8 15h2 M14 15h2"/>
 {% elif name == 'edit' %}<path d="m15 4 5 5 M4 20l5-1L21 7l-5-5L4 14v6Z"/>
 {% elif name == 'shield' %}<path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z m-4 9 3 3 5-6"/>
+{% elif name == 'sparkles' %}<path d="m11 3 2 5.4L18.5 10 13 12l-2 5.4L9 12l-5.5-2L9 8.4 11 3Z M18.5 14.5l.9 2.2 2.1.8-2.1.8-.9 2.2-.9-2.2-2.1-.8 2.1-.8.9-2.2Z"/>
+{% elif name == 'mic' %}<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0 M12 17.5V21 M9 21h6"/>
+{% elif name == 'send' %}<path d="M21 3 10 14 M21 3l-7 18-4-7-7-4 18-7Z"/>
+{% elif name == 'volume' %}<path d="M4 9v6h4l5 4V5L8 9H4Z M16 9a4 4 0 0 1 0 6 M18.5 6.5a8 8 0 0 1 0 11"/>
+{% elif name == 'mute' %}<path d="M4 9v6h4l5 4V5L8 9H4Z M16 9l5 6 M21 9l-5 6"/>
+{% elif name == 'minimize' %}<path d="M5 12h14"/>
 {% else %}<circle cx="12" cy="12" r="9"/><path d="M12 11v6 M12 7h.01"/>{% endif %}
 </svg>
 {%- endmacro %}
