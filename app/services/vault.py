@@ -1,23 +1,38 @@
-"""Live 3D Digital Money Vault — deterministic conversion of verified online receipts to INR note bundles.
+"""Live 3D Indian Money Vault — deterministic conversion of verified ledger records to INR note bundles.
 
 Rules:
-- Visual representation of VERIFIED digital/online receipts only — NEVER physical cash in hand.
-- Only completed sales with captured / partially_refunded payments having net_paise > 0 qualify.
+- Incoming visual bundles reflect VERIFIED captured / partially_refunded payments on completed sales ONLY.
 - Failed, pending, created, cancelled, fully refunded and voided transactions are excluded.
+- Outgoing payouts (active expenses, completed purchases, applied refunds) are tracked separately
+  so physical cash, bank transfers, and online receipts are NEVER conflated.
 - Greedy denomination order: ₹500 → ₹200 → ₹100 → ₹50 → ₹20 → ₹10.
 - Non-representable remainders (< ₹10 or sub-rupee paise) are preserved explicitly; zero rounding.
 - Each bundle holds at most 100 notes of ONE denomination. Overflow automatically starts a new bundle.
 - Strictly tenant-isolated using tenancy.current_tenant_id().
 """
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 import hashlib
 
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.extensions import db
-from app.models import BusinessSettings, Payment, Sale, STATUS_COMPLETED
-from app.models.payments import PAYMENT_CAPTURED, PAYMENT_PARTIALLY_REFUNDED
+from app.models import (
+    BusinessSettings,
+    Expense,
+    Payment,
+    Purchase,
+    Refund,
+    Sale,
+    STATUS_ACTIVE,
+    STATUS_COMPLETED,
+)
+from app.models.payments import (
+    MANUAL_REFUND_RECORDED,
+    PAYMENT_CAPTURED,
+    PAYMENT_PARTIALLY_REFUNDED,
+    REFUND_PROCESSED,
+)
 from app.services import tenancy
 from app.services.clock import business_today, utc_to_local
 from app.services.errors import ValidationError
@@ -26,6 +41,7 @@ from app.services.money import format_money
 VAULT_DENOMINATIONS = (500, 200, 100, 50, 20, 10)
 MAX_NOTES_PER_BUNDLE = 100
 ELIGIBLE_STATUSES = (PAYMENT_CAPTURED, PAYMENT_PARTIALLY_REFUNDED)
+APPLIED_REFUND_STATUSES = (REFUND_PROCESSED, MANUAL_REFUND_RECORDED)
 VAULT_PERIODS = {
     "today": "Today",
     "yesterday": "Yesterday",
@@ -36,12 +52,12 @@ VAULT_PERIODS = {
     "all": "All time",
 }
 DENOMINATION_META = {
-    500: {"label": "₹500", "color": "#94a3b8", "accent": "#0d9488", "name": "Stone Grey"},
-    200: {"label": "₹200", "color": "#ea580c", "accent": "#fdba74", "name": "Saffron Amber"},
-    100: {"label": "₹100", "color": "#7c3aed", "accent": "#ddd6fe", "name": "Royal Lavender"},
-    50: {"label": "₹50", "color": "#0891b2", "accent": "#67e8f9", "name": "Cyan Teal"},
-    20: {"label": "₹20", "color": "#84cc16", "accent": "#d9f99d", "name": "Lime Chartreuse"},
-    10: {"label": "₹10", "color": "#b45309", "accent": "#fed7aa", "name": "Ochre Amber"},
+    500: {"label": "₹500", "color": "#8f948e", "accent": "#dad6ca", "deep": "#5c625b", "name": "Warm Stone Grey"},
+    200: {"label": "₹200", "color": "#dca12c", "accent": "#f9e39e", "deep": "#9b6b12", "name": "Golden Yellow"},
+    100: {"label": "₹100", "color": "#8a72b8", "accent": "#dfd6f4", "deep": "#584282", "name": "Lavender Purple"},
+    50:  {"label": "₹50",  "color": "#38a3b8", "accent": "#ace6f2", "deep": "#1b6778", "name": "Turquoise Blue"},
+    20:  {"label": "₹20",  "color": "#a8bd34", "accent": "#e5ef9e", "deep": "#6d7d18", "name": "Yellow-Green"},
+    10:  {"label": "₹10",  "color": "#c4743e", "accent": "#f3c7a2", "deep": "#82451c", "name": "Warm Brown Orange"},
 }
 
 
@@ -79,6 +95,19 @@ def split_into_bundles(total_notes: int, max_per_bundle: int = MAX_NOTES_PER_BUN
         remaining -= qty
         bundle_no += 1
     return bundles
+
+
+def classify_payment_source(provider: str | None, method: str | None) -> str:
+    """Keep physical cash, bank transfers and online receipts clearly separated."""
+    m = (method or "").strip().lower()
+    p = (provider or "").strip().lower()
+    if p == "cash" or m == "cash":
+        return "cash"
+    if m in ("bank", "bank transfer", "neft", "rtgs", "imps", "cheque", "transfer"):
+        return "bank"
+    if p == "razorpay" or m in ("upi", "card", "wallet", "netbanking", "emi", "online"):
+        return "online"
+    return "online"
 
 
 def resolve_vault_period(period_key: str | None, date_from: str | None, date_to: str | None, tz_name: str) -> tuple[str, date | None, date | None, str]:
@@ -123,13 +152,23 @@ def _format_local_iso(dt: datetime | None, tz_name: str) -> str | None:
     return local.strftime("%d %b %Y, %H:%M") if local else dt.strftime("%d %b %Y, %H:%M")
 
 
+def _in_range(day: date | None, start_date: date | None, end_date: date | None) -> bool:
+    if day is None:
+        return False
+    if start_date is not None and day < start_date:
+        return False
+    if end_date is not None and day > end_date:
+        return False
+    return True
+
+
 def vault_summary(
     period_key: str = "30d",
     date_from: str | None = None,
     date_to: str | None = None,
     tenant_id: int | None = None,
 ) -> dict:
-    """Compute exact, deterministic denomination bundles from verified online payments for one tenant."""
+    """Compute exact, deterministic denomination bundles from verified online receipts & separate outgoing ledger."""
     tenant_id = tenant_id or tenancy.current_tenant_id()
     settings = BusinessSettings.get(tenant_id)
     tz_name = settings.timezone or "Asia/Kolkata"
@@ -140,8 +179,7 @@ def vault_summary(
         period_key, date_from, date_to, tz_name
     )
 
-    # Fetch all verified captured/partially_refunded payments belonging to completed sales of this tenant.
-    # Filtering by local business date in Python guarantees exact timezone accuracy on both SQLite and Postgres.
+    # 1. Incoming verified payments on completed sales
     payments = db.session.scalars(
         select(Payment)
         .join(Sale, Sale.id == Payment.sale_id)
@@ -160,6 +198,11 @@ def vault_summary(
     denom_counts: dict[int, int] = {d: 0 for d in VAULT_DENOMINATIONS}
     denom_contributions: dict[int, list[dict]] = {d: [] for d in VAULT_DENOMINATIONS}
     denom_last_updated: dict[int, datetime | None] = {d: None for d in VAULT_DENOMINATIONS}
+    source_totals = {
+        "online": {"received_paise": 0, "count": 0},
+        "bank": {"received_paise": 0, "count": 0},
+        "cash": {"received_paise": 0, "count": 0},
+    }
 
     total_received_paise = 0
     total_remainder_paise = 0
@@ -185,16 +228,18 @@ def vault_summary(
             today_collections_paise += net_paise
             today_transactions += 1
 
-        if start_date is not None and pay_date is not None and pay_date < start_date:
+        if not _in_range(pay_date, start_date, end_date):
             continue
-        if end_date is not None and pay_date is not None and pay_date > end_date:
-            continue
+
+        src = classify_payment_source(payment.provider, payment.method)
+        source_totals[src]["received_paise"] += net_paise
+        source_totals[src]["count"] += 1
 
         alloc = allocate_denominations(net_paise)
         total_received_paise += net_paise
         total_remainder_paise += alloc["remainder_paise"]
         total_transactions += 1
-        sig_parts.append(f"{payment.id}:{net_paise}")
+        sig_parts.append(f"IN:{payment.id}:{net_paise}")
 
         sale = payment.sale
         invoice_ref = (sale.invoice_no or sale.reference) if sale else f"Sale #{payment.sale_id}"
@@ -204,6 +249,7 @@ def vault_summary(
             "invoice_no": invoice_ref,
             "customer_name": (sale.customer_name or "Walk-in customer") if sale else "Walk-in customer",
             "method": (payment.method or payment.provider or "UPI").upper(),
+            "source": src,
             "provider": payment.provider,
             "utr": payment.utr or "",
             "status": payment.status,
@@ -233,6 +279,7 @@ def vault_summary(
                     "invoice_no": invoice_ref,
                     "customer_name": tx_entry["customer_name"],
                     "method": tx_entry["method"],
+                    "source": src,
                     "notes": qty,
                     "value_paise": qty * denom * 100,
                     "value_formatted": format_money(qty * denom * 100, currency),
@@ -241,6 +288,108 @@ def vault_summary(
                     "url": tx_entry["url"],
                 })
 
+    # 2. Outgoing verified ledger entries (active expenses, completed purchases, applied refunds)
+    total_paid_paise = 0
+    total_outgoing_transactions = 0
+    today_paid_paise = 0
+    today_outgoing_transactions = 0
+    expenses_out_paise = 0
+    purchases_out_paise = 0
+    refunds_out_paise = 0
+    recent_outgoing: list[dict] = []
+
+    expenses = db.session.scalars(
+        select(Expense)
+        .where(Expense.tenant_id == tenant_id, Expense.status == STATUS_ACTIVE)
+        .order_by(Expense.business_date.asc(), Expense.id.asc())
+    ).all()
+    for exp in expenses:
+        amt = int(exp.amount_paise or 0)
+        if amt <= 0:
+            continue
+        if exp.business_date == today:
+            today_paid_paise += amt
+            today_outgoing_transactions += 1
+        if _in_range(exp.business_date, start_date, end_date):
+            total_paid_paise += amt
+            expenses_out_paise += amt
+            total_outgoing_transactions += 1
+            sig_parts.append(f"EX:{exp.id}:{amt}")
+            recent_outgoing.append({
+                "kind": "expense",
+                "id": exp.id,
+                "label": exp.category,
+                "detail": exp.description or (exp.payment_method or "Expense"),
+                "amount_paise": amt,
+                "formatted": format_money(amt, currency),
+                "date": exp.business_date.isoformat(),
+                "url": f"/expenses/{exp.id}",
+            })
+
+    purchases = db.session.scalars(
+        select(Purchase)
+        .where(Purchase.tenant_id == tenant_id, Purchase.status == STATUS_COMPLETED)
+        .order_by(Purchase.business_date.asc(), Purchase.id.asc())
+    ).all()
+    for pur in purchases:
+        amt = int(pur.total_paise or 0)
+        if amt <= 0:
+            continue
+        if pur.business_date == today:
+            today_paid_paise += amt
+            today_outgoing_transactions += 1
+        if _in_range(pur.business_date, start_date, end_date):
+            total_paid_paise += amt
+            purchases_out_paise += amt
+            total_outgoing_transactions += 1
+            sig_parts.append(f"PU:{pur.id}:{amt}")
+            recent_outgoing.append({
+                "kind": "purchase",
+                "id": pur.id,
+                "label": pur.reference,
+                "detail": pur.supplier_name or "Supplier purchase",
+                "amount_paise": amt,
+                "formatted": format_money(amt, currency),
+                "date": pur.business_date.isoformat(),
+                "url": f"/purchases/{pur.id}",
+            })
+
+    refunds = db.session.scalars(
+        select(Refund)
+        .where(
+            Refund.tenant_id == tenant_id,
+            Refund.status.in_(APPLIED_REFUND_STATUSES),
+            Refund.applied_at.is_not(None),
+        )
+        .order_by(Refund.applied_at.asc(), Refund.id.asc())
+    ).all()
+    for ref in refunds:
+        amt = int(ref.amount_paise or 0)
+        if amt <= 0:
+            continue
+        rdate = _payment_local_date(ref.applied_at, tz_name)
+        if rdate == today:
+            today_paid_paise += amt
+            today_outgoing_transactions += 1
+        if _in_range(rdate, start_date, end_date):
+            total_paid_paise += amt
+            refunds_out_paise += amt
+            total_outgoing_transactions += 1
+            sig_parts.append(f"RF:{ref.id}:{amt}")
+            recent_outgoing.append({
+                "kind": "refund",
+                "id": ref.id,
+                "label": f"Refund #{ref.id}",
+                "detail": ref.reason,
+                "amount_paise": amt,
+                "formatted": format_money(amt, currency),
+                "date": rdate.isoformat() if rdate else "",
+                "url": "/payments",
+            })
+
+    recent_outgoing.sort(key=lambda r: (r["date"], r["id"]), reverse=True)
+
+    # 3. Assemble six independent denomination vaults (max 100 notes/bundle)
     denominations = []
     allocated_sum_paise = 0
     total_notes = 0
@@ -258,6 +407,7 @@ def vault_summary(
             "name": DENOMINATION_META[denom]["name"],
             "color": DENOMINATION_META[denom]["color"],
             "accent": DENOMINATION_META[denom]["accent"],
+            "deep": DENOMINATION_META[denom]["deep"],
             "total_notes": qty,
             "bundle_count": len(bundles),
             "bundles": bundles,
@@ -267,6 +417,7 @@ def vault_summary(
             "contributions": list(reversed(denom_contributions[denom][-25:])),
         })
 
+    available_balance_paise = total_received_paise - total_paid_paise
     reconciled = (allocated_sum_paise + total_remainder_paise) == total_received_paise
     signature = hashlib.sha256("|".join(sig_parts).encode("utf-8")).hexdigest()[:16]
 
@@ -282,20 +433,49 @@ def vault_summary(
         "max_notes_per_bundle": MAX_NOTES_PER_BUNDLE,
         "total_received_paise": total_received_paise,
         "total_received_formatted": format_money(total_received_paise, currency),
+        "total_paid_paise": total_paid_paise,
+        "total_paid_formatted": format_money(total_paid_paise, currency),
+        "available_balance_paise": available_balance_paise,
+        "available_balance_formatted": format_money(available_balance_paise, currency),
         "allocated_paise": allocated_sum_paise,
         "allocated_formatted": format_money(allocated_sum_paise, currency),
         "remainder_paise": total_remainder_paise,
         "remainder_formatted": format_money(total_remainder_paise, currency),
         "total_transactions": total_transactions,
+        "total_outgoing_transactions": total_outgoing_transactions,
         "total_notes": total_notes,
         "total_bundles": total_bundles,
         "today_collections_paise": today_collections_paise,
         "today_collections_formatted": format_money(today_collections_paise, currency),
         "today_transactions": today_transactions,
+        "today_paid_paise": today_paid_paise,
+        "today_paid_formatted": format_money(today_paid_paise, currency),
+        "today_outgoing_transactions": today_outgoing_transactions,
+        "source_breakdown": {
+            k: {
+                "received_paise": v["received_paise"],
+                "formatted": format_money(v["received_paise"], currency),
+                "count": v["count"],
+            }
+            for k, v in source_totals.items()
+        },
+        "outgoing_breakdown": {
+            "expenses_paise": expenses_out_paise,
+            "expenses_formatted": format_money(expenses_out_paise, currency),
+            "purchases_paise": purchases_out_paise,
+            "purchases_formatted": format_money(purchases_out_paise, currency),
+            "refunds_paise": refunds_out_paise,
+            "refunds_formatted": format_money(refunds_out_paise, currency),
+        },
+        "cash_in_hand_paise": settings.cash_balance_paise,
+        "cash_in_hand_formatted": format_money(settings.cash_balance_paise, currency) if settings.cash_balance_paise is not None else "Not set",
+        "bank_balance_paise": settings.bank_balance_paise,
+        "bank_balance_formatted": format_money(settings.bank_balance_paise, currency) if settings.bank_balance_paise is not None else "Not set",
         "last_transaction": last_tx,
         "last_updated": _format_local_iso(last_updated_dt, tz_name),
         "reconciled": reconciled,
         "signature": signature,
         "denominations": denominations,
         "recent_transactions": list(reversed(tx_rows[-15:])),
+        "recent_outgoing": recent_outgoing[:10],
     }

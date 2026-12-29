@@ -170,6 +170,7 @@
     </div>
     <div class="vault-head-controls">
       <span class="vault-live-pill"><span class="vault-live-dot" aria-hidden="true"></span><span data-vk-period-label>{{ vault.period.label }}</span></span>
+      <button type="button" class="vault-btn js-only" data-vault-reset-cam>Reset view</button>
       <button type="button" class="vault-btn js-only" data-vault-refresh>Refresh</button>
       <button type="button" class="vault-btn js-only" data-vault-fullscreen>Fullscreen</button>
     </div>
@@ -179,25 +180,42 @@
 
   <div class="vault-kpis" aria-label="Digital Money Vault summary">
     <div class="vault-kpi is-primary">
+      <small>Available represented balance</small>
+      <strong data-vk-available>{{ vault.available_balance_formatted }}</strong>
+      <span>Inflow − outflow (period)</span>
+    </div>
+    <div class="vault-kpi">
       <small>Total online received</small>
       <strong data-vk-total>{{ vault.total_received_formatted }}</strong>
-      <span>Net of refunds</span>
+      <span data-vk-txns>{{ vault.total_transactions }} incoming</span>
     </div>
     <div class="vault-kpi">
-      <small>Successful transactions</small>
-      <strong data-vk-txns>{{ vault.total_transactions }}</strong>
-      <span>Verified payments only</span>
+      <small>Total paid (period)</small>
+      <strong data-vk-paid>{{ vault.total_paid_formatted }}</strong>
+      <span data-vk-out-txns>{{ vault.total_outgoing_transactions }} outgoing</span>
     </div>
     <div class="vault-kpi">
-      <small>Today’s collections</small>
+      <small>Received today</small>
       <strong data-vk-today>{{ vault.today_collections_formatted }}</strong>
-      <span data-vk-today-txns>{{ vault.today_transactions }} verified today</span>
+      <span data-vk-today-txns>{{ vault.today_transactions }} received today</span>
+    </div>
+    <div class="vault-kpi">
+      <small>Paid today</small>
+      <strong data-vk-today-paid>{{ vault.today_paid_formatted }}</strong>
+      <span data-vk-today-out-txns>{{ vault.today_outgoing_transactions }} paid today</span>
     </div>
     <div class="vault-kpi">
       <small>Visual notes in vault</small>
       <strong data-vk-notes>{{ vault.total_notes }}</strong>
       <span data-vk-bundles>{{ vault.total_bundles }} bundle{{ '' if vault.total_bundles == 1 else 's' }} (max 100/bundle)</span>
     </div>
+  </div>
+
+  <div class="vault-sources-strip" aria-label="Separate source balances">
+    <span class="vault-source-pill">Online / UPI receipts: <strong data-vs-online>{{ vault.source_breakdown.online.formatted }}</strong></span>
+    <span class="vault-source-pill">Bank transfers: <strong data-vs-bank>{{ vault.source_breakdown.bank.formatted }}</strong></span>
+    <span class="vault-source-pill">Cash receipts: <strong data-vs-cash>{{ vault.source_breakdown.cash.formatted }}</strong></span>
+    <span class="vault-source-pill">Physical cash in hand (owner-recorded): <strong>{{ vault.cash_in_hand_formatted }}</strong></span>
   </div>
 
   <div class="vault-filters" role="group" aria-label="Money Vault date filter">
