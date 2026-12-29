@@ -159,14 +159,16 @@
 <div class="notice notice-info"><div>{{ ui.icon('sale') }}</div><div><strong>Payments collected this period: {{ data.collections.collected_paise|money }}</strong><p>Net of refunds. Current outstanding invoice balance: <strong>{{ data.collections.outstanding_paise|money }}</strong> across {{ data.collections.pending_invoices }} unpaid and {{ data.collections.partially_paid_invoices }} partially paid invoice{{ '' if data.collections.partially_paid_invoices == 1 else 's' }}. <a href="/payments">Open manual reconciliation</a></p></div></div>
 <p class="context-note">{{ ui.icon('info') }}Cash flow is not profit. Recorded transactions are assumed settled; voided records are excluded.</p>
 
-{# Live 3D Digital Money Vault (verified online receipts ONLY — never physical cash) #}
+{# Live 3D Digital Money Vault — illustrative bundles from verified ledger records #}
 {% if vault %}
+{% set ns = namespace(picked=false) %}
+{% set selected_denom = vault.visual_denominations|selectattr('total_notes', 'greaterthan', 0)|first %}
 <section class="vault-card no-print" id="money-vault" data-money-vault data-vault-state='{{ vault|tojson }}' aria-labelledby="vault-title">
   <div class="vault-head">
     <div>
-      <p class="eyebrow eyebrow-mint">VERIFIED ONLINE RECEIPTS · MAX 100 NOTES / BUNDLE</p>
+      <p class="eyebrow eyebrow-mint">VERIFIED RECEIPTS · NET OF OUTGOING · MAX 100 NOTES / BUNDLE</p>
       <h2 id="vault-title">Live 3D Digital Money Vault</h2>
-      <p class="vault-subtitle">Visualizing your verified online &amp; reconciled UPI payments as separate Indian currency bundles. Online receipts are tracked separately from physical cash in hand.</p>
+      <p class="vault-subtitle">Currency-inspired bundles built only from your verified receipts (online, UPI, card, bank and recorded cash), reduced by verified outgoing payments &mdash; expenses, purchases and refunds. An illustrative digital view, not physical cash custody and not real banknotes.</p>
     </div>
     <div class="vault-head-controls">
       <span class="vault-live-pill"><span class="vault-live-dot" aria-hidden="true"></span><span data-vk-period-label>{{ vault.period.label }}</span></span>
@@ -182,10 +184,10 @@
     <div class="vault-kpi is-primary">
       <small>Available represented balance</small>
       <strong data-vk-available>{{ vault.available_balance_formatted }}</strong>
-      <span>Inflow − outflow (period)</span>
+      <span>Inflow &minus; outflow (period)</span>
     </div>
     <div class="vault-kpi">
-      <small>Total online received</small>
+      <small>Total verified received</small>
       <strong data-vk-total>{{ vault.total_received_formatted }}</strong>
       <span data-vk-txns>{{ vault.total_transactions }} incoming</span>
     </div>
@@ -205,9 +207,9 @@
       <span data-vk-today-out-txns>{{ vault.today_outgoing_transactions }} paid today</span>
     </div>
     <div class="vault-kpi">
-      <small>Visual notes in vault</small>
-      <strong data-vk-notes>{{ vault.total_notes }}</strong>
-      <span data-vk-bundles>{{ vault.total_bundles }} bundle{{ '' if vault.total_bundles == 1 else 's' }} (max 100/bundle)</span>
+      <small>Visual notes available</small>
+      <strong data-vk-notes>{{ vault.visual_total_notes }}</strong>
+      <span data-vk-bundles>{{ vault.visual_total_bundles }} bundle{{ '' if vault.visual_total_bundles == 1 else 's' }} (max 100/bundle)</span>
     </div>
   </div>
 
@@ -231,21 +233,25 @@
     </form>
   </div>
 
-  <div class="vault-stage" data-vault-stage role="img" aria-label="Interactive 3D view of six Indian rupee note denomination vaults: ₹500, ₹200, ₹100, ₹50, ₹20 and ₹10">
-    <div class="vault-stage-fallback" aria-hidden="true">
-      {% for d in vault.denominations %}
+  <div class="vault-stage" data-vault-stage role="img" aria-label="Illustrative 3D view of six Indian rupee denomination piles: ₹500, ₹200, ₹100, ₹50, ₹20 and ₹10, built from verified ledger records">
+    <div class="vault-stage-badges">
+      <span class="vault-illustrative-tag">DIGITAL RECEIPTS &ndash; ILLUSTRATIVE</span>
+      <span class="vault-mode-badge" data-vault-mode hidden></span>
+    </div>
+    <div class="vault-stage-fallback" data-vault-fallback aria-hidden="true">
+      {% for d in vault.visual_denominations %}
       <div class="vault-fb-col">
-        <div class="vault-fb-stack vault-denom-{{ d.denomination }}" data-vfb="{{ d.denomination }}">{{ d.total_notes }}</div>
+        <div class="vault-fb-stack vault-denom-{{ d.denomination }}" data-vfb-stack="{{ d.denomination }}"><span class="vault-fb-count" data-vfb="{{ d.denomination }}">{{ d.total_notes }}</span></div>
         <span>{{ d.label }}</span>
       </div>
       {% endfor %}
     </div>
-    <div class="vault-stage-hint">Drag to rotate · scroll to zoom · click any bundle to inspect</div>
+    <div class="vault-stage-hint">Drag to orbit &middot; scroll or pinch to zoom &middot; click a bundle to inspect</div>
   </div>
 
   <div class="vault-denom-grid" data-vault-denom-grid role="list" aria-label="Denomination vaults">
-    {% for d in vault.denominations %}
-    <button type="button" class="vault-denom-card {% if loop.first %}is-selected{% endif %}" data-vault-denom="{{ d.denomination }}" role="listitem">
+    {% for d in vault.visual_denominations %}
+    <button type="button" class="vault-denom-card {% if not ns.picked and d.total_notes > 0 %}is-selected{% set ns.picked = true %}{% endif %}" data-vault-denom="{{ d.denomination }}" role="listitem">
       <div class="vault-denom-top">
         <span class="vault-note-pill vault-denom-{{ d.denomination }}">{{ d.label }}</span>
         <span class="vault-bundle-count" data-vd-bundles>{{ d.bundle_count }} bundle{{ '' if d.bundle_count == 1 else 's' }}</span>
@@ -264,17 +270,20 @@
 
   <div class="vault-inspector" data-vault-inspector>
     <div class="vault-inspector-head">
-      <h3 data-vi-title>₹500 Vault · Stone Grey</h3>
-      <span class="muted" data-vi-summary>Select any denomination above to inspect bundles and contributing payments.</span>
+      <div>
+        <h3 data-vi-title>{% if selected_denom %}{{ selected_denom.label }} Vault &middot; {{ selected_denom.name }}{% else %}Selected bundle{% endif %}</h3>
+        <p class="vault-inspector-sub" data-vi-summary>{% if selected_denom %}{{ selected_denom.bundle_count }} bundle{{ '' if selected_denom.bundle_count == 1 else 's' }} &middot; {{ selected_denom.total_notes }} notes &middot; {{ selected_denom.value_formatted }}{% else %}No available notes in this period.{% endif %}</p>
+      </div>
+      <span class="vault-bundle-meta" data-vi-bundle-meta>Select a bundle or denomination card to inspect its notes and history.</span>
     </div>
-    <div class="vault-bundle-pills" data-vi-bundles></div>
-    <div class="table-scroll" tabindex="0" role="region" aria-label="Transactions contributing to selected denomination">
+    <div class="vault-bundle-pills" data-vi-bundles role="group" aria-label="Bundles in selected denomination"></div>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Transactions contributing to selected bundle">
       <table class="vault-contrib-table">
         <thead>
           <tr>
             <th scope="col">Invoice</th>
-            <th scope="col">Customer &amp; Method</th>
-            <th scope="col">Notes added</th>
+            <th scope="col">Customer &amp; method</th>
+            <th scope="col">Notes from payment</th>
             <th scope="col">Value</th>
             <th scope="col">Verified at</th>
           </tr>
@@ -286,17 +295,20 @@
 
   <div class="vault-footer">
     <div>
-      <strong>Last transaction:</strong> <span data-vk-last-tx>{% if vault.last_transaction %}{{ vault.last_transaction.net_formatted }} · {{ vault.last_transaction.invoice_no }} ({{ vault.last_transaction.paid_at_label }}){% else %}No verified online payments in this range yet{% endif %}</span>
+      <strong>Last transaction:</strong> <span data-vk-last-tx>{% if vault.last_transaction %}{{ vault.last_transaction.net_formatted }} · {{ vault.last_transaction.invoice_no }} ({{ vault.last_transaction.paid_at_label }}){% else %}No verified receipts in this range yet{% endif %}</span>
     </div>
     <div>
       <strong>Last updated:</strong> <span data-vk-last-updated>{{ vault.last_updated or 'No receipts yet' }}</span>
     </div>
-    <div data-vk-remainder-wrap {% if not vault.remainder_paise %}hidden{% endif %}>
-      <span class="vault-remainder-chip">Unallocated remainder (&lt; ₹10 / paise): <span data-vk-remainder>{{ vault.remainder_formatted }}</span></span>
+    <div data-vk-remainder-wrap {% if not vault.visual_remainder_paise %}hidden{% endif %}>
+      <span class="vault-remainder-chip">Unallocated remainder (&lt; ₹10 / paise): <span data-vk-remainder>{{ vault.visual_remainder_formatted }}</span></span>
     </div>
-    <span class="vault-reconciled-chip">{% if vault.reconciled %}✓ Reconciled to exact paise{% else %}Check totals{% endif %}</span>
+    <div data-vk-shortfall-wrap {% if not vault.shortfall_paise %}hidden{% endif %}>
+      <span class="vault-shortfall-chip">Outgoing exceeds verified receipts by <span data-vk-shortfall>{{ vault.shortfall_formatted }}</span></span>
+    </div>
+    <span class="vault-reconciled-chip" data-vk-reconciled>{% if vault.visual_reconciled %}✓ Reconciled to exact paise{% else %}Check totals{% endif %}</span>
   </div>
-  <p class="vault-disclaimer">Illustrative visual representation of verified digital/online receipts — not physical cash and not genuine banknote artwork. Failed, pending, voided and refunded amounts are excluded.</p>
+  <p class="vault-disclaimer"><strong>DIGITAL RECEIPTS &ndash; ILLUSTRATIVE.</strong> A stylised digital visualisation of verified ledger records, not physical cash custody and not genuine banknote artwork. Verified incoming receipts add notes; verified outgoing expenses, purchases and applied refunds reduce them. Failed, pending, voided and fully refunded payments are excluded; partially refunded payments are shown net of refunds.</p>
 
   <details class="vault-cash-tally" data-money-counter>
     <summary>Manual physical cash drawer counter (separate from online vault)</summary>

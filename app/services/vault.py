@@ -8,6 +8,12 @@ Rules:
 - Greedy denomination order: ₹500 → ₹200 → ₹100 → ₹50 → ₹20 → ₹10.
 - Non-representable remainders (< ₹10 or sub-rupee paise) are preserved explicitly; zero rounding.
 - Each bundle holds at most 100 notes of ONE denomination. Overflow automatically starts a new bundle.
+- `denominations` / `total_received_*` keep the gross verified-incoming view (unchanged).
+- `visual_denominations` shows what is still available after verified outgoing payments
+  (active expenses, completed purchases, applied refunds) by spending notes from the verified
+  incoming pool largest-first, breaking a note into change when exact notes are unavailable.
+  Every visual note keeps its origin payment (or is labelled as change), so each bundle carries
+  an exact, deterministic transaction history and reconciles to the paise.
 - Strictly tenant-isolated using tenancy.current_tenant_id().
 """
 from datetime import date, datetime, timedelta
@@ -52,12 +58,12 @@ VAULT_PERIODS = {
     "all": "All time",
 }
 DENOMINATION_META = {
-    500: {"label": "₹500", "color": "#8f948e", "accent": "#dad6ca", "deep": "#5c625b", "name": "Warm Stone Grey"},
-    200: {"label": "₹200", "color": "#dca12c", "accent": "#f9e39e", "deep": "#9b6b12", "name": "Golden Yellow"},
-    100: {"label": "₹100", "color": "#8a72b8", "accent": "#dfd6f4", "deep": "#584282", "name": "Lavender Purple"},
-    50:  {"label": "₹50",  "color": "#38a3b8", "accent": "#ace6f2", "deep": "#1b6778", "name": "Turquoise Blue"},
-    20:  {"label": "₹20",  "color": "#a8bd34", "accent": "#e5ef9e", "deep": "#6d7d18", "name": "Yellow-Green"},
-    10:  {"label": "₹10",  "color": "#c4743e", "accent": "#f3c7a2", "deep": "#82451c", "name": "Warm Brown Orange"},
+    500: {"label": "₹500", "color": "#8a8f91", "accent": "#e4e0dc", "deep": "#41464b", "name": "Warm Stone Grey"},
+    200: {"label": "₹200", "color": "#dfa11f", "accent": "#fbe7a2", "deep": "#7d5207", "name": "Golden Yellow"},
+    100: {"label": "₹100", "color": "#9878c9", "accent": "#e8dff8", "deep": "#4c347c", "name": "Lavender Purple"},
+    50:  {"label": "₹50",  "color": "#35a5b9", "accent": "#b6eef7", "deep": "#0f5a6b", "name": "Turquoise Blue"},
+    20:  {"label": "₹20",  "color": "#a8bc36", "accent": "#edf4b8", "deep": "#5b6a11", "name": "Yellow-Green"},
+    10:  {"label": "₹10",  "color": "#c47a45", "accent": "#f6d5b5", "deep": "#6b3a16", "name": "Warm Brown Orange"},
 }
 
 
@@ -93,6 +99,137 @@ def split_into_bundles(total_notes: int, max_per_bundle: int = MAX_NOTES_PER_BUN
             "capacity": max_per_bundle,
         })
         remaining -= qty
+        bundle_no += 1
+    return bundles
+
+
+def _pop_runs_from_end(runs: list, count: int) -> int:
+    """Remove up to `count` notes from the end (most recent) of a run-length note list."""
+    taken = 0
+    remaining = max(0, int(count or 0))
+    while remaining > 0 and runs:
+        qty, meta = runs[-1]
+        take = min(qty, remaining)
+        if take >= qty:
+            runs.pop()
+        else:
+            runs[-1] = [qty - take, meta]
+        taken += take
+        remaining -= take
+    return taken
+
+
+def _runs_note_count(runs: list) -> int:
+    return sum(int(qty) for qty, _meta in runs)
+
+
+def _spend_outgoing_from_notes(gross_runs: dict[int, list], outgoing_paise: int, currency: str) -> dict[int, list]:
+    """Spend verified outgoing value from the gross incoming note pool.
+
+    Exact, deterministic rules:
+    1. Take whole notes largest-first (₹500 → ₹10) without exceeding what is still owed.
+    2. If value is still owed and notes remain, break the smallest available note and return
+       exact change (same greedy denomination split, sub-₹10 paise kept as remainder).
+    3. If notes run out, the unrepresented value is reported as `shortfall_paise` by the caller.
+
+    Returns gross_runs untouched; the returned pool is a copy where every surviving note keeps
+    its origin metadata and change notes are tagged `kind="change"`.
+    """
+    pool = {d: [[int(qty), meta] for qty, meta in gross_runs.get(d, []) if qty > 0] for d in VAULT_DENOMINATIONS}
+    owed = max(0, int(outgoing_paise or 0))
+    if owed <= 0:
+        return pool
+
+    # 1. Whole notes, largest first.
+    for denom in VAULT_DENOMINATIONS:
+        if owed <= 0:
+            break
+        note_value = denom * 100
+        if owed < note_value:
+            continue
+        wanted = owed // note_value
+        taken = _pop_runs_from_end(pool[denom], wanted)
+        owed -= taken * note_value
+
+    # 2. Break the smallest remaining note for exact change when needed.
+    if owed > 0:
+        for denom in sorted(VAULT_DENOMINATIONS):  # ₹10 → ₹500
+            if _runs_note_count(pool[denom]) > 0:
+                _pop_runs_from_end(pool[denom], 1)
+                change_paise = denom * 100 - owed
+                owed = 0
+                if change_paise > 0:
+                    change_alloc = allocate_denominations(change_paise)
+                    change_meta = {
+                        "payment_id": None,
+                        "invoice_no": "Outgoing change",
+                        "customer_name": "Change from verified payouts",
+                        "method": "CHANGE",
+                        "source": "outgoing",
+                        "tx_net_formatted": format_money(change_paise, currency),
+                        "paid_at_label": "",
+                        "url": "",
+                        "kind": "change",
+                    }
+                    for d2 in VAULT_DENOMINATIONS:
+                        qty2 = change_alloc["counts"][d2]
+                        if qty2 > 0:
+                            pool[d2].append([qty2, change_meta])
+                break
+    return pool
+
+
+def _build_bundles_with_history(runs: list, denom: int, currency: str, capacity: int = MAX_NOTES_PER_BUNDLE) -> list[dict]:
+    """Chunk a run-length note list into ≤capacity bundles, keeping exact per-bundle origin history."""
+    queue = [[int(qty), meta] for qty, meta in runs if qty > 0]
+    bundles: list[dict] = []
+    bundle_no = 1
+    while queue:
+        room = capacity
+        grouped: list[list] = []  # [meta, notes]
+        notes_in_bundle = 0
+        while room > 0 and queue:
+            qty, meta = queue[0]
+            take = min(qty, room)
+            if take >= qty:
+                queue.pop(0)
+            else:
+                queue[0] = [qty - take, meta]
+            for entry in grouped:
+                if entry[0] is meta:
+                    entry[1] += take
+                    break
+            else:
+                grouped.append([meta, take])
+            notes_in_bundle += take
+            room -= take
+        contributions = []
+        for meta, notes in grouped:
+            value_paise = notes * denom * 100
+            contributions.append({
+                "kind": meta.get("kind", "incoming"),
+                "payment_id": meta.get("payment_id"),
+                "invoice_no": meta.get("invoice_no", ""),
+                "customer_name": meta.get("customer_name", ""),
+                "method": meta.get("method", ""),
+                "source": meta.get("source", ""),
+                "notes": notes,
+                "value_paise": value_paise,
+                "value_formatted": format_money(value_paise, currency),
+                "tx_net_formatted": meta.get("tx_net_formatted", ""),
+                "paid_at_label": meta.get("paid_at_label", ""),
+                "url": meta.get("url", ""),
+            })
+        contributions.reverse()
+        bundles.append({
+            "bundle_no": bundle_no,
+            "notes": notes_in_bundle,
+            "full": notes_in_bundle == capacity,
+            "capacity": capacity,
+            "value_paise": notes_in_bundle * denom * 100,
+            "value_formatted": format_money(notes_in_bundle * denom * 100, currency),
+            "contributions": contributions,
+        })
         bundle_no += 1
     return bundles
 
@@ -197,6 +334,7 @@ def vault_summary(
     seen_ids: set[int] = set()
     denom_counts: dict[int, int] = {d: 0 for d in VAULT_DENOMINATIONS}
     denom_contributions: dict[int, list[dict]] = {d: [] for d in VAULT_DENOMINATIONS}
+    denom_gross_runs: dict[int, list] = {d: [] for d in VAULT_DENOMINATIONS}
     denom_last_updated: dict[int, datetime | None] = {d: None for d in VAULT_DENOMINATIONS}
     source_totals = {
         "online": {"received_paise": 0, "count": 0},
@@ -287,6 +425,17 @@ def vault_summary(
                     "paid_at_label": tx_entry["paid_at_label"],
                     "url": tx_entry["url"],
                 })
+                denom_gross_runs[denom].append([qty, {
+                    "kind": "incoming",
+                    "payment_id": payment.id,
+                    "invoice_no": invoice_ref,
+                    "customer_name": tx_entry["customer_name"],
+                    "method": tx_entry["method"],
+                    "source": src,
+                    "tx_net_formatted": tx_entry["net_formatted"],
+                    "paid_at_label": tx_entry["paid_at_label"],
+                    "url": tx_entry["url"],
+                }])
 
     # 2. Outgoing verified ledger entries (active expenses, completed purchases, applied refunds)
     total_paid_paise = 0
@@ -390,6 +539,7 @@ def vault_summary(
     recent_outgoing.sort(key=lambda r: (r["date"], r["id"]), reverse=True)
 
     # 3. Assemble six independent denomination vaults (max 100 notes/bundle)
+    #    Gross incoming bundles keep their original shape; bundle-level history is attached additively.
     denominations = []
     allocated_sum_paise = 0
     total_notes = 0
@@ -397,6 +547,13 @@ def vault_summary(
     for denom in VAULT_DENOMINATIONS:
         qty = denom_counts[denom]
         bundles = split_into_bundles(qty, MAX_NOTES_PER_BUNDLE)
+        gross_history = _build_bundles_with_history(denom_gross_runs[denom], denom, currency, MAX_NOTES_PER_BUNDLE)
+        history_by_no = {b["bundle_no"]: b for b in gross_history}
+        for b in bundles:
+            hb = history_by_no.get(b["bundle_no"])
+            b["value_paise"] = b["notes"] * denom * 100
+            b["value_formatted"] = format_money(b["notes"] * denom * 100, currency)
+            b["contributions"] = hb["contributions"] if hb else []
         value_paise = qty * denom * 100
         allocated_sum_paise += value_paise
         total_notes += qty
@@ -417,8 +574,48 @@ def vault_summary(
             "contributions": list(reversed(denom_contributions[denom][-25:])),
         })
 
+    # 4. Visual (available) denominations: verified incoming notes minus verified outgoing value.
+    #    Independent from the gross view above so all existing calculations keep their meaning.
+    visual_runs = _spend_outgoing_from_notes(denom_gross_runs, total_paid_paise, currency)
+    visual_denominations = []
+    visual_allocated_paise = 0
+    visual_total_notes = 0
+    visual_total_bundles = 0
+    for denom in VAULT_DENOMINATIONS:
+        vbundle_list = _build_bundles_with_history(visual_runs[denom], denom, currency, MAX_NOTES_PER_BUNDLE)
+        vqty = sum(b["notes"] for b in vbundle_list)
+        vvalue_paise = vqty * denom * 100
+        visual_allocated_paise += vvalue_paise
+        visual_total_notes += vqty
+        visual_total_bundles += len(vbundle_list)
+        visual_denominations.append({
+            "denomination": denom,
+            "label": DENOMINATION_META[denom]["label"],
+            "name": DENOMINATION_META[denom]["name"],
+            "color": DENOMINATION_META[denom]["color"],
+            "accent": DENOMINATION_META[denom]["accent"],
+            "deep": DENOMINATION_META[denom]["deep"],
+            "total_notes": vqty,
+            "gross_total_notes": denom_counts[denom],
+            "bundle_count": len(vbundle_list),
+            "bundles": vbundle_list,
+            "value_paise": vvalue_paise,
+            "value_formatted": format_money(vvalue_paise, currency),
+            "gross_value_formatted": format_money(denom_counts[denom] * denom * 100, currency),
+            "last_updated": _format_local_iso(denom_last_updated[denom], tz_name),
+            "contributions": list(reversed(denom_contributions[denom][-25:])),
+        })
+
     available_balance_paise = total_received_paise - total_paid_paise
     reconciled = (allocated_sum_paise + total_remainder_paise) == total_received_paise
+    visual_leftover_paise = max(0, available_balance_paise)
+    visual_remainder_paise = visual_leftover_paise - visual_allocated_paise
+    if visual_remainder_paise < 0:
+        visual_remainder_paise = 0
+    shortfall_paise = max(0, total_paid_paise - total_received_paise)
+    visual_reconciled = (
+        visual_allocated_paise + visual_remainder_paise - shortfall_paise == available_balance_paise
+    )
     signature = hashlib.sha256("|".join(sig_parts).encode("utf-8")).hexdigest()[:16]
 
     return {
@@ -445,6 +642,15 @@ def vault_summary(
         "total_outgoing_transactions": total_outgoing_transactions,
         "total_notes": total_notes,
         "total_bundles": total_bundles,
+        "visual_allocated_paise": visual_allocated_paise,
+        "visual_allocated_formatted": format_money(visual_allocated_paise, currency),
+        "visual_remainder_paise": visual_remainder_paise,
+        "visual_remainder_formatted": format_money(visual_remainder_paise, currency),
+        "visual_total_notes": visual_total_notes,
+        "visual_total_bundles": visual_total_bundles,
+        "visual_reconciled": visual_reconciled,
+        "shortfall_paise": shortfall_paise,
+        "shortfall_formatted": format_money(shortfall_paise, currency),
         "today_collections_paise": today_collections_paise,
         "today_collections_formatted": format_money(today_collections_paise, currency),
         "today_transactions": today_transactions,
@@ -476,6 +682,7 @@ def vault_summary(
         "reconciled": reconciled,
         "signature": signature,
         "denominations": denominations,
+        "visual_denominations": visual_denominations,
         "recent_transactions": list(reversed(tx_rows[-15:])),
         "recent_outgoing": recent_outgoing[:10],
     }
