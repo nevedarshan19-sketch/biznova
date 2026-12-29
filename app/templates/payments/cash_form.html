@@ -1,0 +1,78 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui with context %}
+{% block title %}Record cash payment · {{ sale.invoice_no or sale.reference }}{% endblock %}
+{% block content %}
+<a class="back-link" href="/sales/{{ sale.id }}#payments">{{ ui.icon('back') }}Back to invoice</a>
+<div class="page-heading">
+  <div>
+    <p class="eyebrow">CASH PAYMENT</p>
+    <h1>Record cash received<span class="accent-dot">.</span></h1>
+    <p class="page-description">Enter the cash you actually counted for this invoice. Nothing is marked paid until you save this form, and every saved payment gets its own cash reference and audit entry.</p>
+  </div>
+  <div class="heading-actions"><a class="btn btn-secondary" href="/payments/cash">{{ ui.icon('sale') }}Cash book</a></div>
+</div>
+{{ ui.error_summary() }}
+<div class="two-col">
+  <section class="card form-card">
+    <div class="section-title"><span class="icon-tile">{{ ui.icon('sale') }}</span><div><h2>{{ sale.invoice_no or sale.reference }}</h2><p class="muted">{{ sale.customer_name or 'Walk-in customer' }} · {{ sale.business_date.strftime('%d %b %Y') }}</p></div></div>
+    <dl class="recon-summary">
+      <div><dt>Invoice total</dt><dd>{{ sale.total_paise|money }}</dd></div>
+      <div><dt>Already paid</dt><dd>{{ sale.amount_paid_paise|money }}</dd></div>
+      <div><dt>Outstanding balance</dt><dd class="amount">{{ balance_paise|money }}</dd></div>
+      <div><dt>Payment status</dt><dd>{{ sale.payment_status|capitalize }}</dd></div>
+    </dl>
+    {% if balance_paise <= 0 %}
+    <div class="notice notice-success"><div>{{ ui.icon('check') }}</div><div><strong>This invoice is already fully paid.</strong><p>No outstanding balance remains. Review the payment history below before recording anything else.</p></div></div>
+    <div class="form-actions"><a class="btn btn-secondary" href="/sales/{{ sale.id }}#payments">View invoice payments</a></div>
+    {% else %}
+    <form method="post" action="/payments/sales/{{ sale.id }}/cash" class="form-stack">{{ ui.csrf() }}
+      <input type="hidden" name="idempotency_key" value="{{ form.get('idempotency_key', '') }}">
+      {{ ui.error('idempotency_key') }}
+      {{ ui.input('amount', 'Cash received (' ~ business.currency ~ ')', required=true, value=form.get('amount', ''), inputmode='decimal', placeholder=balance_paise|money_input, hint='Enter the exact cash counted. Maximum: ' ~ (balance_paise|money) ~ '. Partial payments keep the remaining balance outstanding.') }}
+      {{ ui.input('payment_date', 'Payment date', type='date', required=true, value=form.get('payment_date', ''), max=max_date, hint='Date the cash was received. Future dates are rejected.') }}
+      {{ ui.input('note', 'Note / cash receipt number (optional)', value=form.get('note', ''), maxlength=120, placeholder='e.g. Counter receipt 042', hint='Stored in the audit trail for this payment. A unique CASH-… reference is generated automatically.') }}
+      <div class="field checkbox-field">
+        <label class="confirm-check"><input type="checkbox" name="confirm_received" value="1" required {% if form.get('confirm_received') in ['1', 'on', 'true', 'yes'] %}checked{% endif %}><span>I counted this cash and confirm {{ form.get('amount', '') or (balance_paise|money_input) }} {{ business.currency }} was received from the customer for this invoice.</span></label>
+        {{ ui.error('confirm_received') }}
+      </div>
+      <div class="form-actions"><a class="btn btn-secondary" href="/sales/{{ sale.id }}#payments">Cancel</a><button class="btn btn-primary" type="submit" data-loading-label="Recording cash…">{{ ui.icon('check') }}Record cash payment</button></div>
+    </form>
+    {% endif %}
+  </section>
+  <aside class="form-aside">
+    <div class="aside-callout">
+      {{ ui.icon('shield') }}
+      <h2>Cash integrity rules</h2>
+      <p>Cash is recorded only when physically received and counted by authorised staff. Saving creates a captured CASH payment linked to this invoice, updates the paid amount and balance, and writes an audit event.</p>
+      <p><strong>Full payment:</strong> the invoice becomes paid.<br><strong>Partial or multiple payments:</strong> each cash receipt is stored separately and the outstanding balance reduces until it reaches zero.</p>
+      <p>Amounts above the outstanding balance are rejected. Retrying the same form reuses its request key, so a double click or network retry never duplicates the cash payment.</p>
+      <hr>
+      <h3>Other payment methods</h3>
+      <p>UPI and bank credits still use <a href="/payments/reconcile/{{ sale.id }}">manual reconciliation</a> with a verified reference. Razorpay is verified through the provider. Cash recording never changes those workflows.</p>
+    </div>
+  </aside>
+</div>
+{% if payments_history %}
+<section class="card no-print">
+  <div class="card-heading"><div><p class="eyebrow">PAYMENT HISTORY</p><h2>Recorded payments for this invoice</h2></div></div>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Recorded payments for this invoice">
+    <table class="data-table">
+      <thead><tr><th>Payment</th><th>Method</th><th class="numeric">Amount</th><th>Status</th><th>Reference / UTR</th><th>Paid / recorded</th><th>Staff</th></tr></thead>
+      <tbody>
+      {% for item in payments_history %}{% set p = item.payment %}
+        <tr>
+          <td class="mono">#{{ p.id }}</td>
+          <td>{{ p.method or p.provider }}{% if p.provider == 'cash' %}<small class="cell-meta">cash receipt</small>{% endif %}</td>
+          <td class="numeric amount">{{ p.amount_paise|money }}</td>
+          <td><span class="badge {{ 'badge-success' if p.status == 'captured' else 'badge-warning' if p.status in ['pending', 'created'] else 'badge-danger' if p.status == 'failed' else 'badge-neutral' }}">{{ p.status|replace('_', ' ') }}</span></td>
+          <td class="mono">{{ p.utr or p.provider_order_id or p.provider_payment_id or '—' }}</td>
+          <td>{{ (p.paid_at or p.created_at)|localtime }}</td>
+          <td>{{ item.staff_name }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

@@ -9,7 +9,7 @@
     <h1>Reconcile payment<span class="accent-dot">.</span></h1>
     <p class="page-description">Enter the bank / Google Pay credit exactly as it appears in your statement. The invoice is updated only after this form is saved.</p>
   </div>
-  <div class="heading-actions"><a class="btn btn-secondary" href="/payments/sales/{{ sale.id }}/qr">{{ ui.icon('arrow') }}UPI QR</a></div>
+  <div class="heading-actions"><a class="btn btn-secondary" href="/payments/sales/{{ sale.id }}/cash">{{ ui.icon('sale') }}Record cash payment</a><a class="btn btn-secondary" href="/payments/sales/{{ sale.id }}/qr">{{ ui.icon('arrow') }}UPI QR</a></div>
 </div>
 {{ ui.error_summary() }}
 <div class="two-col">

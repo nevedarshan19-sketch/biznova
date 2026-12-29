@@ -174,6 +174,7 @@ def build_receipt_vouchers(start, end, mappings) -> list[dict]:
         Payment.paid_at.is_not(None),
     ).order_by(Payment.paid_at, Payment.id)).all()
     bank_default = mapped_ledger(mappings, "ledger", "bank", "Bank Account")
+    cash_default = mapped_ledger(mappings, "ledger", "cash", "Cash Account")
     vouchers = []
     for payment in payments:
         local_paid = utc_to_local(payment.paid_at, settings.timezone) if payment.paid_at else None
@@ -182,8 +183,10 @@ def build_receipt_vouchers(start, end, mappings) -> list[dict]:
             continue
         sale = db.session.get(Sale, payment.sale_id)
         party = mapped_ledger(mappings, "party", sale.customer_name if sale else None, _party_name(sale.customer_name if sale else None, "Walk-in Customer"))
+        # Cash receipts must never be posted to the bank ledger in Tally.
+        debit_ledger = cash_default if (payment.provider == "cash" or (payment.method or "").lower() == "cash") else bank_default
         entries = [
-            {"ledger": bank_default, "amount_paise": int(payment.amount_paise), "debit": True},
+            {"ledger": debit_ledger, "amount_paise": int(payment.amount_paise), "debit": True},
             {"ledger": party, "amount_paise": int(payment.amount_paise), "debit": False},
         ]
         vouchers.append(_make_voucher(
@@ -226,9 +229,10 @@ def build_payment_vouchers(start, end, mappings) -> list[dict]:
         payment = db.session.get(Payment, refund.payment_id)
         sale = db.session.get(Sale, payment.sale_id) if payment else None
         party = mapped_ledger(mappings, "party", sale.customer_name if sale else None, _party_name(sale.customer_name if sale else None, "Walk-in Customer"))
+        credit_ledger = cash_default if (payment is not None and (payment.provider == "cash" or (payment.method or "").lower() == "cash")) else bank_default
         entries = [
             {"ledger": party, "amount_paise": int(refund.amount_paise), "debit": True},
-            {"ledger": bank_default, "amount_paise": int(refund.amount_paise), "debit": False},
+            {"ledger": credit_ledger, "amount_paise": int(refund.amount_paise), "debit": False},
         ]
         vouchers.append(_make_voucher(
             "Payment", refund_day, f"REF-{refund.id}", party,

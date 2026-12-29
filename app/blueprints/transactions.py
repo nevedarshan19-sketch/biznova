@@ -52,7 +52,20 @@ def transaction_form(kind):
         )
         if not errors:
             transaction, created = result
-            flash("Transaction recorded." if created else "This request was already recorded. Showing the original transaction.", "success")
+            if kind == "sale" and created:
+                method = (request.form.get("payment_method") or "").strip().lower()
+                if method == "cash" and transaction.amount_paid_paise > 0:
+                    flash("Sale recorded and the cash payment was added to the cash book.", "success")
+                elif method in ("upi", "other", "bank"):
+                    flash("Sale recorded as unpaid. Enter the verified payment reference to reconcile it; the invoice will not be marked paid until then.", "info")
+                    return redirect(f"/payments/reconcile/{transaction.id}", code=303)
+                elif method == "razorpay":
+                    flash("Sale recorded as unpaid. Create the Razorpay request and verify it from the invoice Payments section before it is marked paid.", "info")
+                    return redirect(f"/sales/{transaction.id}#payments", code=303)
+                else:
+                    flash("Transaction recorded.", "success")
+            else:
+                flash("Transaction recorded." if created else "This request was already recorded. Showing the original transaction.", "success")
             return redirect(f"/{'sales' if kind == 'sale' else 'purchases'}/{transaction.id}", code=303)
         form = request.form
         rows = {}
@@ -65,7 +78,7 @@ def transaction_form(kind):
         form = {
             "idempotency_key": secrets.token_urlsafe(24),
             "business_date": business_today(g.business.timezone).isoformat(),
-            "discount": "0.00", "amount_paid": "0.00",
+            "discount": "0.00", "amount_paid": "0.00", "payment_method": "cash",
         }
         item_rows = [{"index": 0, "product_id": "", "variant_id": "", "quantity": "1", "price": "", "cost": ""}]
     tenant_id = tenancy.current_tenant_id()

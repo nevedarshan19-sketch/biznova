@@ -1,0 +1,115 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui with context %}
+{% block title %}Cash book &amp; payments{% endblock %}
+{% block content %}
+<a class="back-link" href="/payments">{{ ui.icon('back') }}Payments &amp; reconciliation</a>
+<div class="page-heading">
+  <div>
+    <p class="eyebrow">CASH MANAGEMENT</p>
+    <h1>Cash book &amp; collections<span class="accent-dot">.</span></h1>
+    <p class="page-description">Cash received against invoices, recorded by staff. Every figure below comes from real captured Payment rows — cash is never inferred from invoice totals, UPI receipts or Razorpay payments.</p>
+  </div>
+  <div class="heading-actions">
+    <a class="btn btn-secondary" href="/payments">{{ ui.icon('sale') }}Unpaid invoices</a>
+    <a class="btn btn-primary" href="/sales/new">{{ ui.icon('plus') }}Record sale</a>
+  </div>
+</div>
+{{ ui.error_summary() }}
+
+<section class="metrics-grid" aria-label="Cash collection summary">
+  <article class="metric-card metric-featured">
+    <div class="metric-label">Cash collected today</div>
+    <p class="metric-value">{{ data.cash_today_paise|money }}</p>
+    <p class="metric-caption">{{ data.cash_today_count }} cash payment{{ '' if data.cash_today_count == 1 else 's' }} recorded today · {{ data.today.strftime('%d %b %Y') }}</p>
+  </article>
+  <article class="metric-card">
+    <div class="metric-label">Cash this week</div>
+    <p class="metric-value">{{ data.ranges.week.amounts.cash|money }}</p>
+    <p class="metric-caption">{{ data.ranges.week.counts.cash }} payment{{ '' if data.ranges.week.counts.cash == 1 else 's' }} since {{ data.week_start.strftime('%d %b') }}</p>
+  </article>
+  <article class="metric-card">
+    <div class="metric-label">Cash this month</div>
+    <p class="metric-value">{{ data.ranges.month.amounts.cash|money }}</p>
+    <p class="metric-caption">{{ data.ranges.month.counts.cash }} payment{{ '' if data.ranges.month.counts.cash == 1 else 's' }} since {{ data.month_start.strftime('%d %b') }}</p>
+  </article>
+  <article class="metric-card">
+    <div class="metric-label">Cash pending</div>
+    <p class="metric-value">{{ data.cash_pending_paise|money }}</p>
+    <p class="metric-caption">Cash has no settlement delay: a payment appears only after the cash is counted and recorded. Open invoice balance across all methods: {{ data.outstanding_paise|money }} ({{ data.outstanding_invoices }} invoice{{ '' if data.outstanding_invoices == 1 else 's' }}).</p>
+  </article>
+</section>
+
+<section class="card">
+  <div class="card-heading">
+    <div>
+      <p class="eyebrow">CASH VS UPI</p>
+      <h2>Collections by real payment method</h2>
+      <p class="muted">Captured payments net of refunds. Online UPI and Razorpay receipts stay separate from physical cash.</p>
+    </div>
+  </div>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Cash versus UPI collections">
+    <table class="data-table">
+      <thead><tr><th>Period</th><th class="numeric">Cash</th><th class="numeric">UPI / online</th><th class="numeric">Other (card / bank)</th><th class="numeric">Total collected</th></tr></thead>
+      <tbody>
+        {% for key, label in [('today', 'Today'), ('week', 'This week'), ('month', 'This month')] %}
+        {% set row = data.ranges[key] %}
+        <tr>
+          <th scope="row">{{ label }}</th>
+          <td class="numeric amount">{{ row.amounts.cash|money }}<small class="cell-meta">{{ row.counts.cash }} payment{{ '' if row.counts.cash == 1 else 's' }}</small></td>
+          <td class="numeric amount">{{ row.amounts.upi|money }}<small class="cell-meta">{{ row.counts.upi }} payment{{ '' if row.counts.upi == 1 else 's' }}</small></td>
+          <td class="numeric amount">{{ row.amounts.other|money }}<small class="cell-meta">{{ row.counts.other }} payment{{ '' if row.counts.other == 1 else 's' }}</small></td>
+          <td class="numeric amount"><strong>{{ row.amounts.total|money }}</strong><small class="cell-meta">{{ row.counts.total }} payment{{ '' if row.counts.total == 1 else 's' }}</small></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-heading">
+    <div>
+      <p class="eyebrow">CASH TRANSACTION HISTORY</p>
+      <h2>Recorded cash payments</h2>
+      <p class="muted">Newest first. Pending, failed, cancelled and voided records are excluded. Refunded cash stays visible with the refunded amount.</p>
+    </div>
+  </div>
+  <form method="get" action="/payments/cash" class="filter-bar filter-card no-print" role="search" aria-label="Filter cash transactions">
+    {{ ui.input('q', 'Search invoice, customer or cash reference', type='search', value=filters.q, placeholder='INV-…, customer, CASH-…') }}
+    {{ ui.input('from', 'From date', type='date', value=filters['from']) }}
+    {{ ui.input('to', 'To date', type='date', value=filters['to']) }}
+    <div class="filter-actions"><button class="btn btn-secondary" type="submit">Apply filters</button><a class="text-link" href="/payments/cash">Reset</a></div>
+  </form>
+  {% if data.filter_errors %}<div class="notice notice-error" role="status"><div>{{ ui.icon('alert') }}</div><div>{% for message in data.filter_errors %}<p>{{ message }}</p>{% endfor %}</div></div>{% endif %}
+  {% if data.rows %}
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Cash transaction history">
+    <table class="data-table">
+      <thead><tr><th>Transaction ID</th><th>Invoice</th><th>Customer</th><th class="numeric">Amount received</th><th class="numeric">Refunded</th><th>Transaction date &amp; time</th><th>Recorded by</th><th>Payment status</th><th>Invoice status</th></tr></thead>
+      <tbody>
+      {% for row in data.rows %}{% set p = row.payment %}
+        <tr>
+          <td><strong class="mono">{{ row.reference }}</strong><small class="cell-meta">Payment #{{ p.id }}</small></td>
+          <td>{% if row.sale %}<a class="cell-link mono" href="/sales/{{ row.sale.id }}#payments">{{ row.invoice_no }}</a>{% else %}<span class="mono">{{ row.invoice_no }}</span>{% endif %}</td>
+          <td>{{ row.customer_name }}</td>
+          <td class="numeric amount">{{ row.amount_paise|money }}</td>
+          <td class="numeric">{{ row.refunded_paise|money if row.refunded_paise else '—' }}</td>
+          <td>{{ (p.paid_at or p.created_at)|localtime }}<small class="cell-meta">Net {{ row.net_paise|money }}</small></td>
+          <td>{{ row.recorded_by }}</td>
+          <td><span class="badge {{ 'badge-success' if p.status == 'captured' else 'badge-warning' if p.status == 'partially_refunded' else 'badge-neutral' }}">{{ p.status|replace('_', ' ') }}</span></td>
+          <td><span class="badge {{ 'badge-success' if row.invoice_payment_status == 'paid' else 'badge-warning' if row.invoice_payment_status == 'partial' else 'badge-neutral' }}">{{ row.invoice_payment_status|capitalize }}</span></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ ui.pagination_nav(pagination) }}
+  {% else %}
+  {{ ui.empty('No cash payments recorded yet', 'Record cash against an unpaid invoice from its Payments section or the sales form. The payment appears here immediately.', '/payments', 'View unpaid invoices') }}
+  {% endif %}
+</section>
+
+<div class="notice notice-info">
+  <div>{{ ui.icon('shield') }}</div>
+  <div><strong>How cash is recorded</strong><p>Open any unpaid invoice and choose <em>Record cash payment</em>, or select Cash on the sale form. Enter the amount actually counted, the payment date and confirm receipt. A unique CASH-… reference is generated and the invoice balance updates atomically. Cash is never mixed with UPI, Razorpay or bank receipts.</p></div>
+</div>
+{% endblock %}

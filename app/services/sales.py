@@ -59,6 +59,7 @@ def _payload_hash(raw, rows: dict[int, dict[str, str]]) -> str:
         "notes": str(raw.get("notes", "") or "").strip(),
         "discount": str(raw.get("discount", "") or ""),
         "amount_paid": str(raw.get("amount_paid", "") or ""),
+        "payment_method": str(raw.get("payment_method", "") or "").strip().lower(),
         "items": [
             {
                 "product_id": str(row.get("product_id", "") or "").strip(),
@@ -110,6 +111,12 @@ def create_sale(raw, user_id: int | None, idempotency_key: str):
         business_date = validator.date("business_date", "Business date", required=True)
         discount = validator.money("discount", "Discount", required=False, allow_blank=True, default=0)
         paid = validator.money("amount_paid", "Amount paid", required=False, allow_blank=True, default=0)
+        raw_payment_method = str(raw.get("payment_method", "") or "").strip().lower()
+        payment_method = ""
+        if raw_payment_method:
+            payment_method = validator.choice(
+                "payment_method", "Payment method", {"cash", "upi", "razorpay", "other", "bank"},
+            ) or ""
 
         settings = BusinessSettings.get(tenant_id)
         try:
@@ -213,6 +220,15 @@ def create_sale(raw, user_id: int | None, idempotency_key: str):
         if paid_value > grand_total:
             validator.errors["amount_paid"] = "Amount paid cannot exceed the invoice total."
             validator.raise_if_errors()
+        # Cash received at the counter creates a real captured Payment row in
+        # this same transaction. UPI / Razorpay / other digital methods are
+        # never marked paid from this form; verification happens on the
+        # Payments page. A blank method keeps the legacy settled-sale import
+        # behaviour intact for API callers that do not use the method picker.
+        use_cash_payment = payment_method == "cash" and paid_value > 0
+        applied_paid = paid_value if (not payment_method or payment_method == "cash") else 0
+        if use_cash_payment:
+            applied_paid = 0
 
         sale = Sale(
             tenant_id=tenant_id,
@@ -231,8 +247,8 @@ def create_sale(raw, user_id: int | None, idempotency_key: str):
             sgst_paise=sgst_total,
             igst_paise=igst_total,
             total_paise=grand_total,
-            amount_paid_paise=paid_value,
-            payment_status=_payment_state(grand_total, paid_value),
+            amount_paid_paise=applied_paid,
+            payment_status=_payment_state(grand_total, applied_paid),
             created_by=user_id,
         )
         db.session.add(sale)
@@ -267,6 +283,23 @@ def create_sale(raw, user_id: int | None, idempotency_key: str):
                 reference_type="sale", reference_id=sale.id,
             )
 
+        cash_payment = None
+        if use_cash_payment:
+            from app.services import payments as payment_service
+            cash_payment = payment_service.add_cash_payment_record(
+                sale, paid_value, payment_date=business_date, actor_id=user_id,
+                idempotency_key=f"cash-{uuid4().hex}",
+            )
+            audit.log_event(
+                "cash.payment_recorded", "payment", cash_payment.id,
+                f"Recorded cash payment of {money_input(paid_value)} with sale {sale.invoice_no} ({cash_payment.provider_order_id})",
+                details={
+                    "sale_id": sale.id, "invoice_no": sale.invoice_no, "amount_paise": paid_value,
+                    "payment_date": business_date.isoformat(), "reference": cash_payment.provider_order_id,
+                    "method": "CASH", "provider": "cash", "source": "sale_form",
+                },
+                user_id=user_id,
+            )
         audit.log_event(
             "sale.created", "sale", sale.id,
             f"Recorded sale {sale.invoice_no} for {money_input(sale.total_paise)}",
@@ -274,6 +307,9 @@ def create_sale(raw, user_id: int | None, idempotency_key: str):
                 "reference": sale.reference, "invoice_no": sale.invoice_no,
                 "items": len(parsed_items), "total_paise": sale.total_paise,
                 "tax_paise": sale.cgst_paise + sale.sgst_paise + sale.igst_paise,
+                "payment_method": payment_method or "legacy_unrecorded",
+                "cash_payment_id": cash_payment.id if cash_payment else None,
+                "cash_payment_reference": cash_payment.provider_order_id if cash_payment else None,
             },
             user_id=user_id,
         )

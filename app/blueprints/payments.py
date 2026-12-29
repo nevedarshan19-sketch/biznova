@@ -67,6 +67,76 @@ def index():
     )
 
 
+@bp.get("/cash")
+@permission_required("payments.view")
+def cash_book():
+    data = payments.cash_dashboard(
+        q=request.args.get("q", ""),
+        date_from=request.args.get("from", ""),
+        date_to=request.args.get("to", ""),
+        page=request.args.get("page", 1, type=int) or 1,
+    )
+    return render_template(
+        "payments/cash.html", data=data, pagination=data["pagination"],
+        filters=data["filters"],
+    )
+
+
+@bp.route("/sales/<int(min=1,max=2147483647):sale_id>/cash", methods=["GET", "POST"])
+@permission_required("payments.manage")
+def record_cash(sale_id):
+    sale = payments.get_sale_for_tenant(sale_id)
+    today = business_today(g.business.timezone)
+    balance_paise = payments.invoice_balance_paise(sale)
+    errors, status = {}, 200
+    prefilled = request.args.get("amount")
+    form = {
+        "idempotency_key": secrets.token_urlsafe(24),
+        "amount": prefilled if prefilled else money_input(balance_paise),
+        "payment_date": today.isoformat(),
+        "note": "",
+        "confirm_received": "",
+    }
+    if request.method == "POST":
+        result, errors, status = attempt(lambda: payments.record_cash_payment(
+            sale_id, request.form, g.user,
+            idempotency_key=request.form.get("idempotency_key") or secrets.token_urlsafe(24),
+        ))
+        if result is not None:
+            payment, _created = result
+            remaining = payments.invoice_balance_paise(payments.get_sale_for_tenant(sale_id))
+            if remaining > 0:
+                flash(
+                    f"Cash payment {payment.provider_order_id} recorded for invoice {sale.invoice_no or sale.reference}. "
+                    f"Outstanding balance: {format_money(remaining, g.business.currency)}.",
+                    "success",
+                )
+            else:
+                flash(
+                    f"Cash payment {payment.provider_order_id} recorded for invoice {sale.invoice_no or sale.reference}. "
+                    "The invoice is now fully paid.",
+                    "success",
+                )
+            return redirect("/payments/cash", code=303)
+        form = {
+            "idempotency_key": request.form.get("idempotency_key") or secrets.token_urlsafe(24),
+            "amount": request.form.get("amount", ""),
+            "payment_date": request.form.get("payment_date", ""),
+            "note": request.form.get("note", ""),
+            "confirm_received": request.form.get("confirm_received", ""),
+        }
+        # attempt() rolled the session back; reload the invoice so the form
+        # shows the current outstanding balance rather than a stale object.
+        sale = payments.get_sale_for_tenant(sale_id)
+        balance_paise = payments.invoice_balance_paise(sale)
+    history = payments.sale_payment_history(sale_id)
+    return render_template(
+        "payments/cash_form.html", sale=sale, form=form, errors=errors,
+        balance_paise=balance_paise, payments_history=history,
+        max_date=today.isoformat(),
+    ), status
+
+
 @bp.get("/sales/<int(min=1,max=2147483647):sale_id>/qr")
 @permission_required("payments.view")
 def upi_qr(sale_id):

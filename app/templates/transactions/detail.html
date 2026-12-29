@@ -36,7 +36,7 @@
             <td>{{ (p.paid_at or p.created_at)|localtime }}</td>
           </tr>
           {% if p.status in ['captured','partially_refunded'] and can('payments.refund') and (p.amount_paise - (p.amount_refunded_paise or 0)) > 0 %}
-          <tr><td colspan="7"><details><summary>Refund this payment</summary><form method="post" action="/payments/{{ p.id }}/refund" class="form-stack">{{ ui.csrf() }}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-{{ p.id }}"><div class="form-grid-2"><label>Refund amount<input name="amount" inputmode="decimal" required value="{{ (p.amount_paise - (p.amount_refunded_paise or 0))|money_input }}"></label><label>Reason<input name="reason" required minlength="3" maxlength="300" placeholder="Return or adjustment reason"></label>{% if p.provider == 'manual' %}<label>Bank / UPI refund reference<input name="manual_reference" required minlength="4" maxlength="120"></label>{% endif %}</div><button class="btn btn-secondary btn-small" type="submit">Initiate refund</button></form></details></td></tr>
+          <tr><td colspan="7"><details><summary>Refund this payment</summary><form method="post" action="/payments/{{ p.id }}/refund" class="form-stack">{{ ui.csrf() }}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-{{ p.id }}"><div class="form-grid-2"><label>Refund amount<input name="amount" inputmode="decimal" required value="{{ (p.amount_paise - (p.amount_refunded_paise or 0))|money_input }}"></label><label>Reason<input name="reason" required minlength="3" maxlength="300" placeholder="Return or adjustment reason"></label>{% if p.provider in ['manual', 'cash'] %}<label>{{ 'Cash refund reference' if p.provider == 'cash' else 'Bank / UPI refund reference' }}<input name="manual_reference" required minlength="4" maxlength="120"></label>{% endif %}</div><button class="btn btn-secondary btn-small" type="submit">Initiate refund</button></form></details></td></tr>
           {% endif %}
         {% endfor %}
         </tbody>
@@ -52,6 +52,7 @@
         </div>
         <div class="invoice-actions">
           <a class="btn btn-secondary btn-small" href="/payments/sales/{{ transaction.id }}/qr">Generate UPI QR</a>
+          <a class="btn btn-secondary btn-small" href="/payments/sales/{{ transaction.id }}/cash">Record cash payment</a>
           <a class="btn btn-primary btn-small" href="/payments/reconcile/{{ transaction.id }}">Reconcile payment</a>
         </div>
       </div>

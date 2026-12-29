@@ -30,13 +30,14 @@ from app.models import (
     PAYMENT_CAPTURED, PAYMENT_CREATED, PAYMENT_FAILED, PAYMENT_PENDING,
     PAYMENT_REFUNDED, PAYMENT_PARTIALLY_REFUNDED,
     REFUND_FAILED, REFUND_PROCESSED, REFUND_REQUESTED, MANUAL_REFUND_RECORDED,
+    PAYMENT_METHOD_CASH, PAYMENT_METHOD_UPI, PAYMENT_METHODS,
     REFUND_PENDING, REFUND_PARTIAL, REFUND_REFUNDED,
     PAYMENT_UNPAID, PAYMENT_PARTIAL, PAYMENT_PAID,
     utcnow,
 )
 from app.security_crypto import decrypt_secret, encrypt_secret, qr_png_bytes
 from app.services import audit, idempotency, tenancy
-from app.services.clock import business_today
+from app.services.clock import business_now, business_today, local_day_bounds_utc, local_to_utc_naive
 from app.services.errors import (
     ConflictError, ForbiddenError, FormValidator, NotFoundError, ServiceError, ValidationError,
 )
@@ -55,6 +56,10 @@ RECONCILIATION_STATUS_LABELS = {
     "partially_reconciled": "Partially reconciled",
     "reconciled": "Reconciled",
 }
+CASH_PROVIDER = "cash"
+CASH_METHOD = PAYMENT_METHOD_CASH
+CASH_SCOPE = "cash.payment"
+CASH_CONFIRM_VALUES = {"1", "on", "true", "yes"}
 
 
 class PaymentProviderError(ServiceError):
@@ -325,6 +330,290 @@ def _sale_payload(sale: Sale) -> dict:
         "id": sale.id, "invoice_no": sale.invoice_no or sale.reference,
         "total_paise": sale.total_paise, "amount_paid_paise": sale.amount_paid_paise,
         "payment_status": sale.payment_status, "balance_due_paise": max(0, sale.total_paise - sale.amount_paid_paise),
+    }
+
+
+# --------------------------------------------------------------------------- cash payments
+
+def payment_method_group(provider: str | None, method: str | None) -> str:
+    """Group a stored payment into cash / UPI / other without guessing from invoice totals."""
+    p = (provider or "").strip().lower()
+    m = (method or "").strip().lower()
+    if p == CASH_PROVIDER or m == "cash":
+        return "cash"
+    if m in ("upi", "upi_manual") or "upi" in m:
+        return "upi"
+    if p == "razorpay" and m not in ("card", "netbanking", "wallet", "emi"):
+        return "upi"
+    return "other"
+
+
+def _cash_reference(tenant_id: int, payment_id: int) -> str:
+    return f"CASH-{tenant_id}-{payment_id:06d}"
+
+
+def _cash_paid_at(payment_date: date, tz_name: str | None) -> datetime:
+    """Store the selected business date with the current business-local time as naive UTC."""
+    local_now = business_now(tz_name)
+    local_dt = datetime.combine(payment_date, local_now.time().replace(tzinfo=None, microsecond=0))
+    return local_to_utc_naive(local_dt, tz_name)
+
+
+def add_cash_payment_record(
+    sale: Sale,
+    amount_paise: int,
+    *,
+    payment_date: date,
+    actor_id: int | None,
+    idempotency_key: str,
+    note: str | None = None,
+) -> Payment:
+    """Insert and capture a CASH payment inside the caller's transaction.
+
+    The caller owns the write reservation and commit. The invoice's paid amount
+    is updated exclusively through ``_apply_capture`` so a failed capture can
+    never leave an invoice falsely marked paid.
+    """
+    payment = Payment(
+        tenant_id=sale.tenant_id, branch_id=sale.branch_id, sale_id=sale.id,
+        provider=CASH_PROVIDER, idempotency_key=(idempotency_key or "")[:80],
+        amount_paise=int(amount_paise), currency="INR", status=PAYMENT_CREATED,
+        method=CASH_METHOD, created_by=actor_id,
+    )
+    db.session.add(payment)
+    db.session.flush()
+    payment.provider_order_id = _cash_reference(sale.tenant_id, payment.id)
+    settings = BusinessSettings.get(sale.tenant_id)
+    tz_name = settings.timezone if settings else None
+    if not _apply_capture(payment, method=CASH_METHOD, paid_at=_cash_paid_at(payment_date, tz_name)):
+        raise ConflictError("The cash payment could not be recorded for this invoice.")
+    return payment
+
+
+@atomic_write
+def record_cash_payment(
+    sale_id: int, form, actor, idempotency_key: str | None = None, *,
+    require_confirmation: bool = True,
+) -> tuple[Payment, bool]:
+    """Record cash actually received against an outstanding invoice.
+
+    Returns ``(payment, created)``. Retrying the same request key with the same
+    input returns the original cash payment instead of creating a duplicate.
+    """
+    if not has_permission("payments.manage", actor):
+        raise ForbiddenError("Your role does not allow recording cash payments.")
+    sale = get_sale_for_tenant(sale_id)
+    if sale.status != STATUS_COMPLETED:
+        raise ConflictError("Voided invoices cannot take a cash payment.")
+    settings = BusinessSettings.get(sale.tenant_id)
+    tz_name = settings.timezone if settings else None
+    today = business_today(tz_name)
+    validator = FormValidator(form)
+    amount = validator.money("amount", "Cash received", required=True)
+    if amount is not None and amount <= 0:
+        validator.errors.setdefault("amount", "Cash received must be greater than zero.")
+    payment_date = validator.date("payment_date", "Payment date", required=True)
+    if payment_date is not None and payment_date > today:
+        validator.errors["payment_date"] = "Payment date cannot be in the future."
+    note = validator.text("note", "Note / receipt reference", required=False, max_len=120)
+    if require_confirmation and str(form.get("confirm_received", "")).strip().lower() not in CASH_CONFIRM_VALUES:
+        validator.errors["confirm_received"] = "Confirm that you counted this cash and received it for this invoice."
+    validator.raise_if_errors()
+    key = (idempotency_key if idempotency_key is not None else (form.get("idempotency_key") or "")).strip()
+    if not 8 <= len(key) <= 80:
+        raise ValidationError("Missing cash payment request key. Reload the page and try again.", {"_form": "Reload the page and try again."})
+    request_hash = idempotency.payload_hash({
+        "sale_id": sale.id, "amount_paise": amount, "payment_date": payment_date.isoformat(), "note": note or "",
+    })
+    # Check the request key before balance checks so retrying the request that
+    # settled an invoice returns the original payment instead of a false
+    # "already fully paid" error. A first-time key that fails balance checks is
+    # rolled back together with its reservation by @atomic_write.
+    record, replay = idempotency.reserve(key, CASH_SCOPE, request_hash)
+    if replay is not None:
+        payment = get_payment_or_404(replay["payment_id"])
+        db.session.commit()
+        return payment, False
+    outstanding = invoice_balance_paise(sale)
+    if outstanding <= 0:
+        raise ConflictError("This invoice is already fully paid and reconciled.")
+    if amount > outstanding:
+        validator.errors["amount"] = (
+            f"Cash received exceeds the outstanding balance of {outstanding / 100:.2f}."
+        )
+        validator.raise_if_errors()
+    try:
+        payment = add_cash_payment_record(
+            sale, amount, payment_date=payment_date, actor_id=getattr(actor, "id", None),
+            idempotency_key=key, note=note or None,
+        )
+        closed = _close_pending_manual_requests(sale, actor, exclude_id=payment.id)
+        remaining = invoice_balance_paise(sale)
+        staff_name = getattr(actor, "display_name", None) or getattr(actor, "username", None) or f"User #{getattr(actor, 'id', '')}"
+        invoice_ref = sale.invoice_no or sale.reference
+        audit.log_event(
+            "cash.payment_recorded", "payment", payment.id,
+            f"Recorded cash payment of {amount / 100:.2f} INR for invoice {invoice_ref} ({payment.provider_order_id})",
+            details={
+                "sale_id": sale.id, "invoice_no": invoice_ref, "amount_paise": amount,
+                "payment_date": payment_date.isoformat(), "reference": payment.provider_order_id,
+                "method": CASH_METHOD, "provider": CASH_PROVIDER, "note": note or "",
+                "outstanding_before_paise": outstanding, "outstanding_after_paise": remaining,
+                "recorded_by_user_id": getattr(actor, "id", None), "recorded_by": staff_name,
+                "closed_pending_requests": closed,
+            },
+            user_id=getattr(actor, "id", None),
+        )
+        idempotency.finish(record, {"payment_id": payment.id})
+        db.session.commit()
+        return payment, True
+    except Exception:
+        db.session.rollback()
+        raise
+
+
+def _collections_breakdown(start_date: date, end_date: date, tz_name: str | None) -> dict:
+    """Captured payment collections net of refunds, grouped by real payment method."""
+    start_utc, _ = local_day_bounds_utc(start_date, tz_name)
+    _, end_utc = local_day_bounds_utc(end_date, tz_name)
+    tenant_id = tenancy.current_tenant_id()
+    rows = db.session.execute(
+        select(Payment.provider, Payment.method, Payment.amount_paise, Payment.amount_refunded_paise)
+        .join(Sale, Sale.id == Payment.sale_id)
+        .where(
+            Payment.tenant_id == tenant_id, Sale.tenant_id == tenant_id, Sale.status == STATUS_COMPLETED,
+            Payment.status.in_(CAPTURED_PAYMENT_STATUSES), Payment.paid_at.is_not(None),
+            Payment.paid_at >= start_utc, Payment.paid_at < end_utc,
+        )
+    ).all()
+    groups = {"cash": 0, "upi": 0, "other": 0}
+    counts = {"cash": 0, "upi": 0, "other": 0}
+    for provider, method, amount_paise, refunded_paise in rows:
+        group = payment_method_group(provider, method)
+        groups[group] += max(0, int(amount_paise or 0) - int(refunded_paise or 0))
+        counts[group] += 1
+    groups["total"] = groups["cash"] + groups["upi"] + groups["other"]
+    counts["total"] = counts["cash"] + counts["upi"] + counts["other"]
+    return {"amounts": groups, "counts": counts}
+
+
+def collections_breakdown(start_date: date, end_date: date, tz_name: str | None = None) -> dict:
+    """Public tenant-scoped cash / UPI / other collection totals for a local date range (inclusive)."""
+    if tz_name is None:
+        settings = BusinessSettings.get(tenancy.current_tenant_id())
+        tz_name = settings.timezone if settings else None
+    return _collections_breakdown(start_date, end_date, tz_name)
+
+
+def cash_dashboard(
+    *, q: str = "", date_from: str = "", date_to: str = "", page: int = 1, per_page: int = 20,
+) -> dict:
+    """Cash collection analytics and cash transaction history from recorded Payment rows."""
+    tenant_id = tenancy.current_tenant_id()
+    settings = BusinessSettings.get(tenant_id)
+    tz_name = settings.timezone if settings else None
+    today = business_today(tz_name)
+    week_start = today - timedelta(days=today.weekday())
+    month_start = today.replace(day=1)
+    ranges = {
+        "today": _collections_breakdown(today, today, tz_name),
+        "week": _collections_breakdown(week_start, today, tz_name),
+        "month": _collections_breakdown(month_start, today, tz_name),
+    }
+
+    term = (q or "").strip()[:160]
+    from_date, from_ok = _parse_filter_date(date_from)
+    to_date, to_ok = _parse_filter_date(date_to)
+    filter_errors: list[str] = []
+    if not from_ok:
+        filter_errors.append("The From date was not valid and was ignored.")
+    if not to_ok:
+        filter_errors.append("The To date was not valid and was ignored.")
+    if from_date and to_date and from_date > to_date:
+        filter_errors.append("The From date must be on or before the To date.")
+
+    stmt = (
+        select(Payment)
+        .join(Sale, Sale.id == Payment.sale_id)
+        .where(
+            Payment.tenant_id == tenant_id, Sale.tenant_id == tenant_id, Sale.status == STATUS_COMPLETED,
+            or_(Payment.provider == CASH_PROVIDER, func.lower(Payment.method) == "cash"),
+            Payment.status.in_(CAPTURED_PAYMENT_STATUSES),
+        )
+    )
+    if from_date:
+        start_utc, _ = local_day_bounds_utc(from_date, tz_name)
+        stmt = stmt.where(Payment.paid_at >= start_utc)
+    if to_date:
+        _, end_utc = local_day_bounds_utc(to_date, tz_name)
+        stmt = stmt.where(Payment.paid_at < end_utc)
+    if term:
+        stmt = stmt.where(or_(
+            Sale.invoice_no.contains(term, autoescape=True),
+            Sale.reference.contains(term, autoescape=True),
+            Sale.customer_name.contains(term, autoescape=True),
+            Payment.provider_order_id.contains(term, autoescape=True),
+            Payment.utr.contains(term, autoescape=True),
+        ))
+    try:
+        page = max(1, min(int(page or 1), 100000))
+    except (TypeError, ValueError):
+        page = 1
+    pagination = db.paginate(
+        stmt.order_by(Payment.paid_at.desc(), Payment.id.desc()), page=page, per_page=per_page, error_out=False,
+    )
+    sale_ids = {p.sale_id for p in pagination.items}
+    sales = {}
+    if sale_ids:
+        sales = {
+            sale.id: sale for sale in db.session.scalars(
+                select(Sale).where(Sale.tenant_id == tenant_id, Sale.id.in_(sale_ids))
+            ).all()
+        }
+    names = _user_display_names([p.created_by for p in pagination.items])
+    rows = []
+    for payment in pagination.items:
+        sale = sales.get(payment.sale_id)
+        rows.append({
+            "payment": payment,
+            "sale": sale,
+            "reference": payment.provider_order_id or payment.utr or f"#{payment.id}",
+            "invoice_no": (sale.invoice_no or sale.reference) if sale else f"Sale #{payment.sale_id}",
+            "customer_name": (sale.customer_name or "Walk-in customer") if sale else "Walk-in customer",
+            "amount_paise": int(payment.amount_paise),
+            "refunded_paise": int(payment.amount_refunded_paise or 0),
+            "net_paise": max(0, int(payment.amount_paise) - int(payment.amount_refunded_paise or 0)),
+            "recorded_by": names.get(payment.created_by, "—"),
+            "invoice_payment_status": sale.payment_status if sale else "—",
+        })
+
+    outstanding_paise = int(db.session.scalar(
+        select(func.coalesce(func.sum(Sale.total_paise - Sale.amount_paid_paise), 0))
+        .where(Sale.tenant_id == tenant_id, Sale.status == STATUS_COMPLETED, Sale.amount_paid_paise < Sale.total_paise)
+    ) or 0)
+    outstanding_invoices = int(db.session.scalar(
+        select(func.count(Sale.id))
+        .where(Sale.tenant_id == tenant_id, Sale.status == STATUS_COMPLETED, Sale.amount_paid_paise < Sale.total_paise)
+    ) or 0)
+    cash_today_paise = ranges["today"]["amounts"]["cash"]
+    cash_today_count = ranges["today"]["counts"]["cash"]
+    return {
+        "ranges": ranges,
+        "today": today,
+        "week_start": week_start,
+        "month_start": month_start,
+        "cash_today_paise": cash_today_paise,
+        "cash_today_count": cash_today_count,
+        "cash_pending_paise": 0,
+        "outstanding_paise": outstanding_paise,
+        "outstanding_invoices": outstanding_invoices,
+        "rows": rows,
+        "pagination": pagination,
+        "filters": {
+            "q": term, "from": (from_date.isoformat() if from_date else (date_from or "").strip()),
+            "to": (to_date.isoformat() if to_date else (date_to or "").strip()),
+        },
+        "filter_errors": filter_errors,
     }
 
 
@@ -1027,12 +1316,15 @@ def initiate_refund(payment_id: int, form, actor, idempotency_key: str, sales_re
                 refund.status = REFUND_FAILED
             else:
                 refund.status = REFUND_REQUESTED
-        elif payment.provider == "manual":
+        elif payment.provider in ("manual", CASH_PROVIDER):
             if not manual_reference or len(manual_reference) < 4:
-                raise ValidationError("Manual refunds require a payment/reference number.", {"manual_reference": "Enter the bank/UPI refund reference."})
+                raise ValidationError(
+                    "Manual refunds require a payment/reference number.",
+                    {"manual_reference": "Enter the cash/bank/UPI refund reference."},
+                )
             refund.status = MANUAL_REFUND_RECORDED
             refund.manual_reference = manual_reference
-            refund.method = "manual"
+            refund.method = CASH_METHOD if payment.provider == CASH_PROVIDER else "manual"
         else:
             raise ConflictError("Unsupported payment provider.")
 
