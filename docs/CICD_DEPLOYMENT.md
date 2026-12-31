@@ -5,14 +5,24 @@ integration on every push and pull request, and an approval-gated production
 deployment to the existing Railway service followed by read-only production
 health checks.
 
-> **Current activation status (2026-12-31):** the workflow files, scripts and
-> this documentation are present in the working tree but have **not** been
-> committed, pushed or triggered. No GitHub secrets, repository variables or
-> `production` environment have been created, and nothing was deployed to
-> Railway. See [Activation checklist](#12-activation-checklist) for the exact
-> owner steps. Railway GitHub auto-deploy is **disabled** (the Railway service
-> has no connected repository / repo trigger), and this setup deliberately keeps
-> it that way: GitHub Actions is the single deployment path.
+> **Current activation status (2026-12-31):**
+>
+> - **Production release is deployed and public.** Railway deployment
+>   `ed16edbd-7aeb-4969-bc08-a50cd12df7a3` is active, Neon is at Alembic
+>   `a7c4d9e2b6f1` (40 tables), and the read-only production health check passes
+>   34/34 checks. It was deployed once through the owner-authorised Railway CLI
+>   fallback from commit `67d4c0b` after a verified Neon backup, because the
+>   workflow files could not yet be pushed to GitHub.
+> - **GitHub Actions is not active yet.** The `production` environment exists
+>   with required reviewer `nevedarshan19-sketch` and branch policy `main`, but
+>   `.github/workflows/ci.yml` and `.github/workflows/deploy.yml` are still on
+>   local branch `ci-cd/workflows` only: the active GitHub OAuth credential lacks
+>   `workflow` scope. No `RAILWAY_TOKEN` secret or `DEPLOY_ENABLED` variable is
+>   set, and no workflow has run yet.
+> - **Railway GitHub auto-deploy remains disabled** (the service has no connected
+>   repository / repo trigger). Until the owner completes
+>   [Activation checklist](#12-activation-checklist), the documented owner-run
+>   CLI procedure is the operational deployment path.
 
 ---
 
@@ -279,22 +289,22 @@ when healthy. Railway variable values and the volume are untouched.
 **Do not enable Railway's GitHub auto-deploy.** With auto-deploy disabled, the
 only automatic path to production is the approved GitHub Actions workflow.
 
-### Pending migrations on the first approved deploy
+### Migrations applied on the 2026-12-31 production deploy
 
-Production currently runs an older release (Neon at Alembic `b2d717e3d155`,
-before the pending Universal AI 3.0 and Commercial 1.0 work). The first
-approved deploy of the reviewed release will run **forward** migrations at
-container start:
+Production previously ran at Alembic `b2d717e3d155`. The 2026-12-31 release
+deployment ran these **forward** migrations at container start:
 
 `b2d717e3d155` → `e9a1c4d72b30` (shop profile / media) → `f3b8c2a1d4e9`
 (Universal AI 3.0 tables) → `a7c4d9e2b6f1` (Commercial 1.0 trials, plans,
 billing, notifications, platform admins).
 
-`scripts/validate_migrations.py` proves on disposable SQLite that this upgrade
-preserves all existing tables and columns. Still, **take a fresh verified Neon
-backup immediately before the first approved deploy** (see
-[Database backup & recovery](#7-database-backup-and-recovery)). Do not downgrade
-the production database.
+Production is now verified at `a7c4d9e2b6f1` with 40 tables, and existing data
+was preserved (read-only counts before/after: 6 tenants, 5 users, 20 sales,
+11 purchases, 1 expense, 11 payments). A verified Neon backup was taken first
+at `~/Backups/biznova/pre-cicd-deploy-20261231-095851/`. Take a fresh verified
+backup before every future deploy (see
+[Database backup & recovery](#7-database-backup-and-recovery)) and never
+downgrade the production database.
 
 ---
 
@@ -472,11 +482,11 @@ RBAC, billing and voice tests) plus the manual owner checklist in
 Voice quality on real Safari/Android devices and live Razorpay reconciliation
 remain manual/owner checks; they cannot be proven by CI.
 
-> **Note:** live production currently serves an older release, so full-mode
-> checks for `/platform/login`, `/billing`, `/platform` and
-> `/assistant/voice-settings` will only pass after the first approved deploy of
-> the pending Commercial 1.0 / Universal AI 3.0 release. The workflow is
-> designed so that deploy and health check happen in the same run.
+> **Note:** live production now serves the 2026-12-31 Commercial 1.0 /
+> Universal AI 3.0 release, and full mode passes 34/34 checks (including
+> `/platform/login`, `/billing`, `/platform` and `/assistant/voice-settings`).
+> The workflow is designed so that deploy and health check happen in the same
+> run for all future releases.
 
 ---
 
@@ -599,10 +609,10 @@ automatically.
 
 ---
 
-## 13. Verification performed locally (not production)
+## 13. Verification performed
 
-These checks were run in the local workspace before handing over; they do not
-deploy anything:
+These checks were run against the local workspace and the deployed production
+release on 2026-12-31:
 
 - `scripts/validate_migrations.py` — single head `a7c4d9e2b6f1`, fresh SQLite
   upgrade (40 tables), production-path upgrade `b2d717e3d155 → a7c4d9e2b6f1`
@@ -611,13 +621,17 @@ deploy anything:
   modes executed against a disposable local Flask server on temporary SQLite
   (HTTP mode explicitly allowed only for loopback); all pass. Plain `http://`
   is rejected for non-loopback URLs without `--allow-http`.
-- **Live production basic check (read-only):** `--basic` passed 4/4 against
-  <https://biznova-production.up.railway.app> (`/healthz`, `/readyz`,
-  homepage, `/auth/login`), verifying HTTPS certificate validation, security
-  headers and liveness on the *currently deployed older release*. Full mode is
-  expected to report failures until the first approved deploy ships
-  `/platform/login`, `/billing`, `/assistant/voice-settings` and the new voice
-  assets. No customer/business records were created or modified.
+- **Live production full check (read-only):** full mode passed 34/34 against
+  <https://biznova-production.up.railway.app> after the 2026-12-31 deployment
+  (Railway deployment `ed16edbd-7aeb-4969-bc08-a50cd12df7a3`, active/SUCCESS).
+  It verified `/healthz`, `/readyz`, homepage, login and `/platform/login`,
+  auth/tenant guards for all business routes, `/billing` and platform guards,
+  assistant status 401 and shipped zero-cost voice assets. No customer/business
+  records were created or modified.
+- **Production database (read-only):** Alembic `a7c4d9e2b6f1`, 40 tables,
+  existing row counts preserved (6 tenants, 5 users, 20 sales, 11 purchases,
+  1 expense, 11 payments); `plans=0` and `platform_admins=0` pending owner
+  post-deploy setup. Railway auto-deploy remains disabled (`source.repo: null`).
 - `scripts/railway_deploy.py` — exercised against a fake `railway` CLI and a
   temporary Git repository: immediate success, `BUILDING → DEPLOYING → SUCCESS`
   polling, `BUILDING → DEPLOYING → SLEEPING`, sleeping-idle success, `railway

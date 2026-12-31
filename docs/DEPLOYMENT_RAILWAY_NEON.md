@@ -12,7 +12,7 @@ This is the current production runbook. The earlier Render blueprint is legacy/h
 | Component | Service | Notes |
 | --- | --- | --- |
 | Web app | Railway project `alert-comfort`, service `biznova`, environment `production`, region `iad` | Flask 3.1 + Waitress behind Railway's HTTPS edge. Project ID `1b6aced5-ec51-487e-859a-4492f476d8f1`, service ID `1bcebadd-571b-4a5b-a404-954b1b9b91b3`. |
-| Database | Neon PostgreSQL 18.7, project `frosty-scene-20333122`, branch `main` (`br-falling-pine-bmoa1rms`), database `biznova_db` | Last verified production Alembic head `b2d717e3d155`; 27 tables. Repository head for Commercial 1.0 is `a7c4d9e2b6f1` (chain includes `e9a1c4d72b30` and the pending Universal AI 3.0 migration `f3b8c2a1d4e9`). TLS required (`sslmode=require&channel_binding=require`). |
+| Database | Neon PostgreSQL 18.7, project `frosty-scene-20333122`, branch `main` (`br-falling-pine-bmoa1rms`), database `biznova_db` | Last verified production Alembic head `a7c4d9e2b6f1`; 40 tables (2026-12-31). Applied chain: `b2d717e3d155` → `e9a1c4d72b30` → `f3b8c2a1d4e9` → `a7c4d9e2b6f1` (Universal AI 3.0 + Commercial 1.0). TLS required (`sslmode=require&channel_binding=require`). |
 | Product images | Railway persistent volume `biznova-volume` mounted at `/var/data` (500 MB volume on free plan) | `UPLOAD_DIR=/var/data/uploads`. Volume backups must be taken separately from the database dump. |
 | Connection string | Local operator secret at `~/.config/biznova/neon/main_uri.txt` (mode 600) | Never commit or print. |
 
@@ -55,10 +55,10 @@ Optional tuning variables are documented in [`.env.example`](../.env.example): `
   `pytest` and its dependencies live in `requirements-dev.txt`).
 - **Start:** `flask --app run db upgrade && waitress-serve --host=0.0.0.0 --port=${PORT:-8080} --threads=8 run:app`
   - Alembic runs forward migrations at container start (free Railway services do not have a separate
-    pre-deploy phase). Pending migrations are `e9a1c4d72b30` (personalized shop profile), `f3b8c2a1d4e9`
-    (Universal AI 3.0 tables) and `a7c4d9e2b6f1` (Commercial 1.0 additive tenant/plan/billing tables).
-    The Commercial 1.0 migration revises `f3b8c2a1d4e9`, so `f3b8c2a1d4e9` **must be present in the
-    deployed commit** (deploy both features together or rebase the commercial migration first).
+    pre-deploy phase). The 2026-12-31 release applied `e9a1c4d72b30` (personalized shop profile),
+    `f3b8c2a1d4e9` (Universal AI 3.0 tables) and `a7c4d9e2b6f1` (Commercial 1.0 additive tenant/plan/billing
+    tables), reaching the current head `a7c4d9e2b6f1` (40 tables). There are no pending migrations in the
+    deployed release.
   - Existing tenants are marked `is_grandfathered = true` by `a7c4d9e2b6f1`; new signups start a trial.
   - Waitress serves on Railway's `PORT` with 8 threads.
 - **Health check:** `/healthz` executes `SELECT 1` and returns `{"status":"ok","database":"ok"}` (503 when
@@ -222,3 +222,13 @@ Logs: `railway logs` (in the linked workdir `~/.config/biznova/railway-work`) sh
 | Landing / auth pages | `/`, `/auth/login`, `/auth/signup` return 200; landing reaches `data-scene-state="live"` on desktop WebGL; `/auth/login` makes no Three.js/scene requests; mobile and reduced-motion fallbacks verified |
 | Test suite | `195 passed` (pytest, disposable SQLite) |
 | Browser QA | See final release report / `artifacts/` (rerun before release) |
+
+### Release verification log — 2026-12-31 (Commercial 1.0 + Universal AI 3.0)
+
+| Check | Result |
+| --- | --- |
+| Pre-deploy backup | Verified Neon dump at `~/Backups/biznova/pre-cicd-deploy-20261231-095851/` (dump, `.sha256` verified OK, `pg_restore.list`; `latest` symlink updated) |
+| Deployment | Railway deployment `ed16edbd-7aeb-4969-bc08-a50cd12df7a3`, status `SUCCESS` and active, deployed from commit `67d4c0b` via owner-authorised Railway CLI fallback; Railway auto-deploy still disabled (`source.repo: null`) |
+| Database migration | Startup logs show `e9a1c4d72b30 → f3b8c2a1d4e9 → a7c4d9e2b6f1`; read-only query confirms revision `a7c4d9e2b6f1`, 40 tables, existing counts preserved (6 tenants, 5 users, 20 sales, 11 purchases, 1 expense, 11 payments) |
+| Production health check | `scripts/production_healthcheck.py` full mode: **34 passed, 0 failed** (`RESULT: OK`) |
+| Owner post-deploy setup pending | Platform admin (`platform_admins=0`), optional `seed-plans` (`plans=0`), billing Razorpay credentials not set; GitHub Actions activation pending workflow-scope push, `RAILWAY_TOKEN` project secret and `DEPLOY_ENABLED=true` |
