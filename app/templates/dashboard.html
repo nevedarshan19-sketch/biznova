@@ -24,18 +24,37 @@
         <span class="eyebrow-dot"></span> {{ today.strftime('%A, %d %b %Y') }}
       </p>
       <h1>Welcome back to {{ business.business_name }}<span class="accent-dot">.</span></h1>
-      <p class="page-description">Your shop at a glance. All figures shown in {{ business.currency }}.</p>
+      <p class="page-description">{{ 'Your shop at a glance.' if biz_modules.shop else 'Your business at a glance.' }} All figures shown in {{ business.currency }}.</p>
     </div>
   </div>
   <div class="shop-welcome-actions">
-    {% if can('settings.manage') %}
+    {% if can('settings.manage') and biz_modules.shop and feature_enabled('shop') %}
     <a class="btn btn-secondary" href="/shop/studio">{{ ui.icon('settings') }}My Shop</a>
     {% endif %}
     <a class="btn btn-primary" href="/sales/new">{{ ui.icon('plus') }}Record sale</a>
   </div>
 </header>
 
-{% if can('settings.manage') and shop.needs_onboarding_prompt %}
+{% if biz_type != 'general' and can('settings.manage') %}
+<div class="biz-onboarding no-print" role="note">
+  <div>
+    <p class="eyebrow">SET UP FOR {{ biz_info.label|upper }}</p>
+    <strong>Getting started with your {{ biz_info.short_label }} workspace</strong>
+    <ul>
+      <li>{{ biz_info.onboarding_focus[0] }}</li>
+      <li>{{ biz_info.onboarding_focus[1] }}</li>
+      {% if biz_modules.shop %}<li>Personalise your digital shop with your real photos (optional)</li>{% endif %}
+    </ul>
+  </div>
+  <div class="biz-onboarding-actions">
+    <a class="btn btn-primary btn-small" href="/products/new">{{ biz_terms.add_product }} {{ ui.icon('arrow') }}</a>
+    <a class="btn btn-secondary btn-small" href="/sales/new">{{ biz_terms.new_sale }}</a>
+    {% if biz_modules.shop and feature_enabled('shop') %}<a class="btn btn-secondary btn-small" href="/shop/onboarding">Set up my shop</a>{% endif %}
+  </div>
+</div>
+{% endif %}
+
+{% if can('settings.manage') and biz_modules.shop and feature_enabled('shop') and shop.needs_onboarding_prompt %}
 <div class="onboarding-prompt no-print" role="region" aria-label="Personalize your shop">
   <div>
     <strong>Make BizNova feel like your own shop</strong>
@@ -54,6 +73,7 @@
 {{ ui.error_summary() }}
 
 {# MAIN: Personalized Interactive Shop Showcase (uses ONLY owner's real uploaded photos) #}
+{% if biz_modules.shop and feature_enabled('shop') %}
 <section class="shop-showcase {% if business.dashboard_layout == 'compact' %}is-compact{% endif %}" data-shop-showcase {% if shop.has_photos %}data-shop-views='{{ {'business_name': business.business_name, 'gallery': shop.gallery_json, 'panoramas': shop.panoramas_json}|tojson }}'{% endif %} aria-label="Personalized view of {{ business.business_name }}">
   {% if shop.has_photos %}
   {% set all_views = shop.gallery + shop.panoramas %}
@@ -116,6 +136,7 @@
   </div>
   {% endif %}
 </section>
+{% endif %}
 
 <div class="section-toolbar"><div class="period-label">{{ ui.icon('calendar') }}<span>{{ period.start.strftime('%d %b %Y') }} – {{ period.end.strftime('%d %b %Y') }}</span></div>{{ ui.period_filter() }}</div>
 
@@ -132,12 +153,12 @@
   <div class="fin-pos-card">
     <small>Cash in hand</small>
     <strong data-cash-balance-display>{% if business.cash_balance_paise is not none %}{{ business.cash_balance_paise|money }}{% else %}Not set{% endif %}</strong>
-    <span>{% if can('settings.manage') %}<a href="/shop/studio">Update balance</a>{% else %}Owner-recorded counter cash{% endif %}</span>
+    <span>{% if can('settings.manage') and biz_modules.shop and feature_enabled('shop') %}<a href="/shop/studio">Update balance</a>{% else %}Owner-recorded counter cash{% endif %}</span>
   </div>
   <div class="fin-pos-card">
     <small>Bank balance</small>
     <strong>{% if business.bank_balance_paise is not none %}{{ business.bank_balance_paise|money }}{% else %}Not set{% endif %}</strong>
-    <span>{% if can('settings.manage') %}<a href="/shop/studio">Update balance</a>{% else %}Owner-recorded bank balance{% endif %}</span>
+    <span>{% if can('settings.manage') and biz_modules.shop and feature_enabled('shop') %}<a href="/shop/studio">Update balance</a>{% else %}Owner-recorded bank balance{% endif %}</span>
   </div>
   <div class="fin-pos-card">
     <small>Inventory valuation</small>

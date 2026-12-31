@@ -12,7 +12,7 @@ This is the current production runbook. The earlier Render blueprint is legacy/h
 | Component | Service | Notes |
 | --- | --- | --- |
 | Web app | Railway project `alert-comfort`, service `biznova`, environment `production`, region `iad` | Flask 3.1 + Waitress behind Railway's HTTPS edge. Project ID `1b6aced5-ec51-487e-859a-4492f476d8f1`, service ID `1bcebadd-571b-4a5b-a404-954b1b9b91b3`. |
-| Database | Neon PostgreSQL 18.7, project `frosty-scene-20333122`, branch `main` (`br-falling-pine-bmoa1rms`), database `biznova_db` | Alembic head `b2d717e3d155`; 27 tables. TLS required (`sslmode=require&channel_binding=require`). |
+| Database | Neon PostgreSQL 18.7, project `frosty-scene-20333122`, branch `main` (`br-falling-pine-bmoa1rms`), database `biznova_db` | Last verified production Alembic head `b2d717e3d155`; 27 tables. Repository head for Commercial 1.0 is `a7c4d9e2b6f1` (chain includes `e9a1c4d72b30` and the pending Universal AI 3.0 migration `f3b8c2a1d4e9`). TLS required (`sslmode=require&channel_binding=require`). |
 | Product images | Railway persistent volume `biznova-volume` mounted at `/var/data` (500 MB volume on free plan) | `UPLOAD_DIR=/var/data/uploads`. Volume backups must be taken separately from the database dump. |
 | Connection string | Local operator secret at `~/.config/biznova/neon/main_uri.txt` (mode 600) | Never commit or print. |
 
@@ -37,7 +37,9 @@ Secrets are stored in Railway only; this file lists names and safe/non-secret va
 | `CLIENT_IP_HEADER` | `X-Real-IP` — set by the Railway edge and overwritten if supplied by a client. Verified live on 2026-12-28: sending forged `X-Real-IP` / `X-Forwarded-For` headers still recorded the real client IP in `login_attempts`. |
 | `UPLOAD_DIR` | `/var/data/uploads` (persistent volume). |
 | `RAILPACK_PYTHON_VERSION` | `3.13.5`. |
-| `RAZORPAY_*` | Not set. Razorpay remains disabled globally until test-mode credentials are added deliberately. |
+| `RAZORPAY_*` | Not set. Customer-invoice Razorpay remains disabled globally until test-mode credentials are added deliberately. |
+| `BILLING_RAZORPAY_KEY_ID`, `BILLING_RAZORPAY_KEY_SECRET`, `BILLING_RAZORPAY_WEBHOOK_SECRET`, `BILLING_RAZORPAY_API_BASE` | Not set for Commercial 1.0 launch. Dedicated SaaS subscription-billing credentials (separate from customer invoice `RAZORPAY_*`). Keep blank to disable online subscription checkout; when approved, use **test-mode** keys/webhook secret first. Never reuse the customer-payment webhook secret/URL. |
+| `TRIAL_DAYS` | Optional. Default free-trial length for new workspaces, 1–60 (default `60`). The platform console setting overrides this once saved; existing tenants are never changed. |
 
 Optional tuning variables are documented in [`.env.example`](../.env.example): `RATE_LIMIT_BACKEND=db`,
 `LOGIN_MAX_ATTEMPTS`, `LOGIN_WINDOW_SECONDS`, `LOGIN_ACCOUNT_MAX_ATTEMPTS`, `SIGNUP_MAX_ATTEMPTS`,
@@ -53,7 +55,11 @@ Optional tuning variables are documented in [`.env.example`](../.env.example): `
   `pytest` and its dependencies live in `requirements-dev.txt`).
 - **Start:** `flask --app run db upgrade && waitress-serve --host=0.0.0.0 --port=${PORT:-8080} --threads=8 run:app`
   - Alembic runs forward migrations at container start (free Railway services do not have a separate
-    pre-deploy phase). The migration is idempotent and currently a no-op at head `b2d717e3d155`.
+    pre-deploy phase). Pending migrations are `e9a1c4d72b30` (personalized shop profile), `f3b8c2a1d4e9`
+    (Universal AI 3.0 tables) and `a7c4d9e2b6f1` (Commercial 1.0 additive tenant/plan/billing tables).
+    The Commercial 1.0 migration revises `f3b8c2a1d4e9`, so `f3b8c2a1d4e9` **must be present in the
+    deployed commit** (deploy both features together or rebase the commercial migration first).
+  - Existing tenants are marked `is_grandfathered = true` by `a7c4d9e2b6f1`; new signups start a trial.
   - Waitress serves on Railway's `PORT` with 8 threads.
 - **Health check:** `/healthz` executes `SELECT 1` and returns `{"status":"ok","database":"ok"}` (503 when
   the database is unreachable). `/readyz` is an alias. Neither endpoint requires a session lookup.
@@ -82,10 +88,30 @@ test -s "$OUT/biznova_prod.dump" && test -s "$OUT/pg_restore.list"
 # 2. Tests (from repository root, on disposable SQLite only)
 .venv/bin/python -m pytest -q
 
-# 3. Commit, then deploy the repository root
+# 3. Commit the reviewed release (commercial + required migration dependency), then deploy the repository root
 export PATH="$HOME/.local/node-v22/bin:$PATH"
 railway up -p 1b6aced5-ec51-487e-859a-4492f476d8f1 -s biznova -e production -d
 ```
+
+### Commercial 1.0 post-deploy steps (owner-approved only)
+
+- Confirm startup logs show the Alembic upgrade through `a7c4d9e2b6f1` and `/healthz` 200.
+- Create the first platform operator (prompted password; not stored in shell history):
+  `railway run -p 1b6aced5-ec51-487e-859a-4492f476d8f1 -s biznova -e production flask --app run create-platform-admin`
+  (or run the equivalent one-off command in the Railway console), then sign in at `/platform/login`.
+- Optionally seed plan rows from defaults: `flask --app run seed-plans` (never overwrites existing plans).
+- Verify tenants are grandfathered/legacy-active on `/platform`; verify `/billing` renders without billing
+  credentials and shows the "not configured" notice.
+- Only after owner approval: add **test-mode** `BILLING_RAZORPAY_*` variables in Railway and configure the
+  Razorpay webhook `https://biznova-production.up.railway.app/billing/webhooks/razorpay` with events
+  `payment.captured`, `order.paid`, `payment.failed`. Do not enable live mode without KYC/completion approval.
+- Do **not** run `flask db downgrade` on production. Roll back code only if necessary; the additive
+  migration leaves extra nullable/defaulted columns and tables that older code safely ignores, or restore
+  from a verified backup into a new Neon branch.
+- Manual QA checklist: signup with a shop type and with `salon` (no storefront links, `/shop/*` 404), trial
+  banner/notifications, expiry read-only gates and exports, `/billing` plan/order flow (with configured test
+  keys or provider mock), platform console login/CSRF/extension/plan edit, and mobile/desktop layouts at
+  360/768/1440.
 
 > Do **not** run tests against `DATABASE_URL`/Neon. Tests use disposable SQLite files via `create_app("testing", …)`.
 
@@ -116,8 +142,9 @@ Logs: `railway logs` (in the linked workdir `~/.config/biznova/railway-work`) sh
 ## 5. Rollback
 
 - **Bad code deploy:** redeploy the previous commit with `railway up`, or roll back the deployment in the
-  Railway dashboard. Forward migrations in this release are additive/non-destructive (no schema change in
-  the hardening release), so the previous image remains compatible.
+  Railway dashboard. Forward migrations in the Commercial 1.0 release are additive/non-destructive
+  (`e9a1c4d72b30`, `f3b8c2a1d4e9`, `a7c4d9e2b6f1`); old code ignores extra tables and nullable/defaulted
+  columns, so the previous image remains compatible. Do not downgrade production to roll back code.
 - **Never run `flask db downgrade` on production with real data.** The 2.0 downgrade drops 2.0-only tables
   (`payments`, `refunds`, `sales_returns`, `product_images`, `tally_exports`, `inventory_balances`, …).
   Rollback strategy is restore-from-backup into a new Neon branch/database or fix-forward.
@@ -163,16 +190,22 @@ Logs: `railway logs` (in the linked workdir `~/.config/biznova/railway-work`) sh
    Render PostgreSQL `biznova-db` (`dpg-dcjl755bedkc7381oun0-a`). These are not used by production.
 3. **Rotate exposed credentials:** the earlier Render API key and the Gmail password/2FA credentials that
    were exposed must be rotated in their respective accounts. Do not reuse them.
-4. **Razorpay:** Test Mode only. To enable online checkout, the owner must complete merchant KYC in
-   Razorpay and either enter Test Mode keys at `/payments/config` (or set `RAZORPAY_*` in Railway), then
-   configure the webhook URL `https://biznova-production.up.railway.app/webhooks/razorpay` for events
-   `payment.captured`, `payment.authorized`, `payment.failed`, `refund.processed`, `refund.failed`.
-   Live mode activation and KYC submissions are owner-only. Automatic reconciliation has **not** been
-   verified end-to-end against the real gateway; manual UPI reconciliation is the verified path.
-5. **Secrets custody:** store `SECRET_KEY` and `CREDENTIAL_ENCRYPTION_KEY` (and the Neon URI) in the
+4. **Razorpay (customer invoices):** Test Mode only. To enable online checkout, the owner must complete
+   merchant KYC in Razorpay and either enter Test Mode keys at `/payments/config` (or set `RAZORPAY_*` in
+   Railway), then configure the webhook URL
+   `https://biznova-production.up.railway.app/webhooks/razorpay` for events `payment.captured`,
+   `payment.authorized`, `payment.failed`, `refund.processed`, `refund.failed`. Live mode activation and KYC
+   submissions are owner-only. Automatic reconciliation has **not** been verified end-to-end against the
+   real gateway; manual UPI reconciliation is the verified path.
+5. **Razorpay (Commercial subscription billing):** separate `BILLING_RAZORPAY_*` test-mode credentials and
+   webhook URL `https://biznova-production.up.railway.app/billing/webhooks/razorpay` (events
+   `payment.captured`, `order.paid`, `payment.failed`). Because CSP forbids Razorpay Checkout JS, test the
+   order/verification flow and webhook idempotency in Test Mode before considering live mode; live mode
+   requires owner KYC and explicit approval. No billing credentials are set yet.
+6. **Secrets custody:** store `SECRET_KEY` and `CREDENTIAL_ENCRYPTION_KEY` (and the Neon URI) in the
    owner's password manager. Losing `CREDENTIAL_ENCRYPTION_KEY` makes stored MFA/Razorpay secrets
-   unreadable.
-6. **Billing/domain:** keep free tiers unless the owner explicitly approves paid upgrades; attach a custom
+   unreadable. Keep `BILLING_RAZORPAY_*` server-side only; the key id is public, secrets are not.
+7. **Billing/domain:** keep free tiers unless the owner explicitly approves paid upgrades; attach a custom
    domain in Railway only if the owner supplies one.
 
 ---

@@ -3,6 +3,7 @@ import json
 from flask import Blueprint, Response, render_template, request
 
 from app.blueprints.common import period_from_request
+from app.blueprints.guards import feature_required
 from app.services import gst_reports, reports
 from app.services.permissions import permission_required
 
@@ -21,6 +22,7 @@ def _data(tab, period):
 
 @bp.get("")
 @permission_required("gst.view")
+@feature_required("gst")
 def index():
     period = period_from_request()
     tab = request.args.get("tab", "gstr3b")
@@ -36,6 +38,7 @@ def index():
 
 @bp.get("/export/<kind>.json")
 @permission_required("gst.export")
+@feature_required("gst", allow_expired=True)
 def export_json(kind):
     period = period_from_request()
     if kind == "gstr1":
@@ -55,6 +58,7 @@ def export_json(kind):
 
 @bp.get("/export/hsn.csv")
 @permission_required("gst.export")
+@feature_required("gst", allow_expired=True)
 def export_hsn_csv():
     period = period_from_request()
     rows = gst_reports.gstr1_data(period.start, period.end)["hsn"]

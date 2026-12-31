@@ -13,6 +13,7 @@
       <a href="#how">How it works</a>
       <a href="#why">Why BizNova</a>
       <a href="#trust">Trust</a>
+      <a href="#pricing">Pricing</a>
       {% if current_user %}<a class="btn btn-primary btn-small" href="/">Open workspace {{ ui.icon('arrow') }}</a>
       {% else %}<a class="nav-signin" href="/auth/login">Sign in</a><a class="btn btn-primary btn-small" href="/auth/login?next=/">Get started {{ ui.icon('arrow') }}</a>{% endif %}
     </div>
@@ -25,6 +26,7 @@
     <a href="#how" data-story-link><span class="rail-dot"></span><span class="rail-label">How it works</span></a>
     <a href="#trust" data-story-link><span class="rail-dot"></span><span class="rail-label">Trust</span></a>
     <a href="#insights" data-story-link><span class="rail-dot"></span><span class="rail-label">Insights</span></a>
+    <a href="#pricing" data-story-link><span class="rail-dot"></span><span class="rail-label">Pricing</span></a>
     <a href="#start" data-story-link><span class="rail-dot"></span><span class="rail-label">Get started</span></a>
   </nav>
 
@@ -376,6 +378,41 @@
       <p>Every number on this page comes from your own recorded transactions. Nothing is estimated, predicted or filled in.</p>
       <a class="text-link" href="{{ '/' if current_user else '/auth/login?next=/' }}">Open the live dashboard {{ ui.icon('arrow') }}</a>
     </div>
+  </section>
+
+  {# 06b — Pricing: commercial plans #}
+  <section class="story-section pricing-section" id="pricing" data-story aria-labelledby="pricing-title">
+    <div class="section-head reveal">
+      <p class="chapter-tag"><span>06</span> Pricing</p>
+      <h2 id="pricing-title">Start free for {{ trial_days }} days. <span class="hl-soft">Then pick a plan.</span></h2>
+      <p class="section-lede">Every new workspace starts with full access for {{ trial_days }} days — no card required at signup. After the trial, choose a monthly plan in INR. Your records stay readable and exportable even if you do not subscribe.</p>
+    </div>
+    <div class="commercial-grid reveal">
+      {% for plan in plans %}
+      <article class="plan-card">
+        <div>
+          <h3>{{ plan.name }}</h3>
+          <p class="plan-price">{{ plan.price_paise|money }} <small>/ month</small></p>
+        </div>
+        <p class="plan-summary">{{ plan.summary }}</p>
+        <div class="plan-meta">
+          <span class="commercial-badge is-neutral">{{ plan.limits.max_users or 'Unlimited' }} users</span>
+          <span class="commercial-badge is-neutral">{{ plan.limits.max_branches or 'Unlimited' }} branches</span>
+        </div>
+        <ul class="plan-features">
+          {% for feature in plan.features %}
+          <li>{{ ui.icon('check') }}<span>{{ feature_labels.get(feature, feature) }}</span></li>
+          {% endfor %}
+        </ul>
+        {% if current_user %}
+        <a class="btn btn-secondary" href="/billing#plans">Open billing</a>
+        {% else %}
+        <a class="btn btn-primary" href="/auth/signup">Start {{ trial_days }}-day free trial {{ ui.icon('arrow') }}</a>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </div>
+    <p class="commercial-note reveal">Monthly subscriptions are billed through server-created Razorpay orders with server-side signature verification and signed webhook confirmations. Subscription billing is kept separate from customer invoice payments, and the plan activates only after server-side verification of the captured payment.</p>
   </section>
 
   {# 07 — Start: closing call to action + footer #}

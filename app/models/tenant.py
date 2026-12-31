@@ -13,6 +13,15 @@ class Tenant(db.Model):
     name = db.Column(db.String(120), nullable=False)
     slug = db.Column(db.String(80), nullable=False, unique=True, index=True)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
+    # Commercial 1.0 subscription and trial state (all timestamps are naive UTC).
+    business_type = db.Column(db.String(40), nullable=False, default="general", server_default="general")
+    trial_started_at = db.Column(db.DateTime, nullable=True)
+    trial_ends_at = db.Column(db.DateTime, nullable=True)
+    trial_extended_days = db.Column(db.Integer, nullable=False, default=0, server_default="0")
+    is_grandfathered = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
+    plan_code = db.Column(db.String(24), nullable=True)
+    plan_started_at = db.Column(db.DateTime, nullable=True)
+    plan_expires_at = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
     updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 

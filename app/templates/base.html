@@ -10,12 +10,15 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/immersive.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/shop.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/commercial.css') }}">
   <script src="{{ url_for('static', filename='js/currency.js') }}" defer></script>
   <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+  {% if current_user %}<script src="{{ url_for('static', filename='js/commercial.js') }}" defer></script>{% endif %}
   {% if current_user %}
   <meta name="csrf-token" content="{{ csrf_token() }}">
-  {% if can('assistant.view') %}
+  {% if can('assistant.view') and feature_enabled('assistant') %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/assistant.css') }}">
+  <script src="{{ url_for('static', filename='js/voice-engine.js') }}" defer></script>
   <script src="{{ url_for('static', filename='js/assistant.js') }}" defer></script>
   {% endif %}
   {% endif %}
@@ -35,27 +38,40 @@
   <div class="workspace-label">{% if shop_logo %}<img class="workspace-avatar workspace-logo-img" src="/shop/media/{{ shop_logo.id }}/thumb" alt="{{ business.business_name }} logo">{% else %}<span class="workspace-avatar">{{ (business.business_name or 'B')[:1]|upper }}</span>{% endif %}<div><strong title="{{ business.business_name }}">{{ business.business_name }}</strong><small>{{ business.category or 'Business workspace' }}</small></div></div>
   <p class="nav-caption">WORKSPACE</p>
   <nav class="main-nav" aria-label="Main">
-  {% set nav_items = [('/', 'Overview', 'dashboard', 'dashboard.view'), ('/shop/studio', 'My Shop', 'box', 'settings.manage'), ('/products', 'Products', 'box', 'catalog.view'), ('/sales', 'Sales', 'sale', 'sales.view'), ('/returns', 'Returns', 'arrow', 'returns.view'), ('/purchases', 'Purchases', 'purchase', 'purchases.view'), ('/expenses', 'Expenses', 'expense', 'expenses.view'), ('/payments', 'Payments', 'sale', 'payments.view'), ('/gst', 'GST', 'report', 'gst.view'), ('/tally', 'Tally export', 'download', 'tally.view'), ('/reports', 'Reports', 'report', 'reports.view'), ('/insights', 'Insights', 'check', 'insights.view'), ('/team', 'Team', 'shield', 'team.view'), ('/branches', 'Branches', 'box', 'branches.view')] %}
-  {% for href, label, icon, perm in nav_items %}{% if can(perm) %}
+  {% set nav_items = [('/', 'Overview', 'dashboard', 'dashboard.view'), ('/shop/studio', 'My Shop', 'box', 'settings.manage'), ('/products', biz_terms.products, 'box', 'catalog.view'), ('/sales', biz_terms.sales, 'sale', 'sales.view'), ('/returns', biz_terms.returns, 'arrow', 'returns.view'), ('/purchases', 'Purchases', 'purchase', 'purchases.view'), ('/expenses', 'Expenses', 'expense', 'expenses.view'), ('/payments', 'Payments', 'sale', 'payments.view'), ('/gst', 'GST', 'report', 'gst.view'), ('/tally', 'Tally export', 'download', 'tally.view'), ('/reports', 'Reports', 'report', 'reports.view'), ('/insights', 'Insights', 'check', 'insights.view'), ('/team', 'Team', 'shield', 'team.view'), ('/branches', 'Branches', 'box', 'branches.view')] %}
+  {% set feature_by_href = {'/shop/studio': 'shop', '/returns': 'returns', '/gst': 'gst', '/tally': 'tally', '/insights': 'insights'} %}
+  {% for href, label, icon, perm in nav_items %}{% if can(perm) and not (href == '/shop/studio' and not biz_modules.shop) %}
+  {% set feature = feature_by_href.get(href) %}
+  {% if feature and not feature_enabled(feature) %}
+  <a class="nav-locked" href="/billing" aria-label="{{ label }} — upgrade required" title="Upgrade to unlock {{ label }}">{{ ui.icon(icon) }}<span>{{ label }}</span><span class="nav-lock">{{ 'Expired' if entitlement and entitlement.is_expired else 'Upgrade' }}</span></a>
+  {% else %}
   {% set active = request.path == href if href == '/' else request.path.startswith(href) %}<a href="{{ href }}" aria-label="{{ label }}" {% if active %}aria-current="page"{% endif %}>{{ ui.icon(icon) }}<span>{{ label }}</span>{% if active %}<span class="nav-active-dot"></span>{% endif %}</a>
+  {% endif %}
   {% endif %}{% endfor %}
   </nav>
-  <div class="sidebar-bottom"><a class="settings-nav {% if request.path == '/settings' %}active{% endif %}" href="/settings" {% if request.path == '/settings' %}aria-current="page"{% endif %}>{{ ui.icon('settings') }}Settings</a><div class="sidebar-note">A clearer view.<br><strong>A better business day.</strong></div><div class="account-row"><span class="user-avatar">{{ current_user.username[:1]|upper }}</span><div><strong>{{ current_user.username }}</strong><small>Signed in</small></div><form method="post" action="/auth/logout">{{ ui.csrf() }}<button class="icon-button" type="submit" aria-label="Sign out" title="Sign out">{{ ui.icon('logout') }}</button></form></div></div>
+  <div class="sidebar-bottom"><a class="settings-nav {% if request.path.startswith('/billing') %}active{% endif %}" href="/billing" {% if request.path.startswith('/billing') %}aria-current="page"{% endif %}>{{ ui.icon('sale') }}Billing &amp; plan</a><a class="settings-nav {% if request.path == '/settings' %}active{% endif %}" href="/settings" {% if request.path == '/settings' %}aria-current="page"{% endif %}>{{ ui.icon('settings') }}Settings</a><div class="sidebar-note">A clearer view.<br><strong>A better business day.</strong></div><div class="account-row"><span class="user-avatar">{{ current_user.username[:1]|upper }}</span><div><strong>{{ current_user.username }}</strong><small>Signed in</small></div><form method="post" action="/auth/logout">{{ ui.csrf() }}<button class="icon-button" type="submit" aria-label="Sign out" title="Sign out">{{ ui.icon('logout') }}</button></form></div></div>
 </aside>
 {% endif %}
 <div class="app-shell" id="app-shell">
   <header class="topbar no-print">
     <div class="topbar-start">{% if current_user %}<button class="icon-button mobile-only js-only" type="button" data-open-drawer aria-controls="sidebar" aria-expanded="false" aria-label="Open navigation">{{ ui.icon('menu') }}</button><span class="topbar-workspace">{{ business.business_name }}<span class="accent-dot">.</span></span>{% else %}<a class="brand brand-compact" href="/">biz<span class="brand-nova">nova</span><span class="brand-period">.</span></a>{% endif %}</div>
-    <div class="topbar-actions">{% if demo_mode %}<span class="badge badge-demo">Demo workspace</span>{% endif %}{% if current_user and branches %} {% if branches|length > 1 and current_user.role == 'owner' %}<form method="post" action="/branch/select" class="branch-switcher">{{ ui.csrf() }}<label class="sr-only" for="branch-switch">Active branch</label><select id="branch-switch" name="branch_id" data-autosubmit>{% for branch in branches %}<option value="{{ branch.id }}" {% if current_branch and current_branch.id == branch.id %}selected{% endif %}>{{ branch.name }} ({{ branch.code }})</option>{% endfor %}</select><noscript><button class="btn btn-secondary btn-small" type="submit">Switch</button></noscript></form>{% elif current_branch %}<span class="badge badge-neutral">{{ current_branch.name }}</span>{% endif %}{% endif %}<div class="theme-control">{{ ui.icon('moon') }}<label class="sr-only" for="header-theme">Color theme</label><select id="header-theme" data-theme-select aria-label="Color theme"><option value="light" selected>Light</option><option value="dark">Dark</option><option value="system">System</option></select></div></div>
+    <div class="topbar-actions">{% if demo_mode %}<span class="badge badge-demo">Demo workspace</span>{% endif %}{% if current_user %}<details class="notif-menu no-print"><summary aria-label="Notifications">{{ ui.icon('info') }}<span>Notifications</span>{% if unread_notifications %}<span class="notif-count">{{ unread_notifications }}</span>{% endif %}</summary><div class="notif-panel" aria-label="Workspace notifications">{% for item in notifications %}<article class="notif-item {% if not item.read_at %}is-unread{% endif %}"><strong>{{ item.title }}</strong><p>{{ item.body }}</p><div class="notif-item-actions"><small class="muted">{{ item.created_at|localtime }}</small>{% if item.link %}<a href="{{ item.link }}">Open</a>{% endif %}{% if not item.read_at %}<form method="post" action="/billing/notifications/{{ item.id }}/read">{{ ui.csrf() }}<button class="btn btn-secondary btn-small" type="submit">Mark read</button></form>{% endif %}</div></article>{% else %}<p class="muted">No notifications yet.</p>{% endfor %}{% if unread_notifications %}<form method="post" action="/billing/notifications/read-all">{{ ui.csrf() }}<button class="btn btn-secondary btn-small" type="submit">Mark all as read</button></form>{% endif %}</div></details>{% endif %}{% if current_user and branches %} {% if branches|length > 1 and current_user.role == 'owner' %}<form method="post" action="/branch/select" class="branch-switcher">{{ ui.csrf() }}<label class="sr-only" for="branch-switch">Active branch</label><select id="branch-switch" name="branch_id" data-autosubmit>{% for branch in branches %}<option value="{{ branch.id }}" {% if current_branch and current_branch.id == branch.id %}selected{% endif %}>{{ branch.name }} ({{ branch.code }})</option>{% endfor %}</select><noscript><button class="btn btn-secondary btn-small" type="submit">Switch</button></noscript></form>{% elif current_branch %}<span class="badge badge-neutral">{{ current_branch.name }}</span>{% endif %}{% endif %}<div class="theme-control">{{ ui.icon('moon') }}<label class="sr-only" for="header-theme">Color theme</label><select id="header-theme" data-theme-select aria-label="Color theme"><option value="light" selected>Light</option><option value="dark">Dark</option><option value="system">System</option></select></div></div>
   </header>
   <main id="main-content" class="main-content" tabindex="-1">
     {% if demo_mode %}<div class="demo-banner no-print">Demo mode · Explore the workspace without using real customer or sensitive business information.</div>{% endif %}
+    {% if current_user and entitlement and not entitlement_banner_hidden %}
+      {% if entitlement.is_expired %}
+      <div class="trial-banner is-danger no-print" role="status"><div><strong>Your free trial has expired — workspace is read-only.</strong><p>Existing records and exports remain available. New business transactions and paid features are paused until you choose a plan.</p></div><div class="trial-banner-actions"><a class="btn btn-primary btn-small" href="/billing#plans">Choose a plan</a></div></div>
+      {% elif entitlement.is_trial %}
+      <div class="trial-banner {% if entitlement.days_left <= 7 %}is-warning{% endif %} no-print" role="status"><div><strong>Free trial · {{ entitlement.days_left }} day{{ 's' if entitlement.days_left != 1 else '' }} left</strong><p>Ends {{ entitlement.trial_ends_at.strftime('%d %b %Y, %H:%M UTC') }}. Choose a plan anytime; your data stays yours.</p></div><div class="trial-banner-actions"><a class="btn btn-secondary btn-small" href="/billing">View plans</a></div></div>
+      {% endif %}
+    {% endif %}
     <div class="notifications no-print" aria-live="polite" aria-relevant="additions text" id="notifications">{% for category, message in get_flashed_messages(with_categories=true) %}<div class="notice {% if category in ['error', 'danger'] %}notice-error{% elif category == 'success' %}notice-success{% else %}notice-info{% endif %}" role="{{ 'alert' if category in ['error', 'danger'] else 'status' }}">{{ ui.icon('check' if category == 'success' else 'info') }}<p>{{ message }}</p><button type="button" class="icon-button js-only" data-dismiss-notice aria-label="Dismiss notification">{{ ui.icon('close') }}</button></div>{% endfor %}</div>
     {% block content %}{% endblock %}
     {% if current_user %}<footer class="page-footer"><span>BizNova <span class="footer-divider">/</span> Business, made clearer.</span><span>{{ business.timezone }} · {{ business.currency }}</span></footer>{% endif %}
   </main>
 </div>
 <div class="loading-bar" id="loading-bar" hidden role="status" aria-live="polite"><span class="sr-only">Saving. Please wait.</span></div>
-{% if current_user and can('assistant.view') %}{% include '_assistant.html' %}{% endif %}
+{% if current_user and can('assistant.view') and feature_enabled('assistant') %}{% include '_assistant.html' %}{% endif %}
 </body>
 </html>

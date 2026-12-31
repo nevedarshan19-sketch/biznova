@@ -80,9 +80,13 @@ def create_app(config_name=None, test_config=None):
     from app.blueprints.insights import bp as insights_bp
     from app.blueprints.shop import bp as shop_bp
     from app.blueprints.assistant import bp as assistant_bp
+    from app.blueprints.billing import bp as billing_bp
+    from app.blueprints.platform import bp as platform_bp
+    from app.blueprints.guards import locked_response
     for bp in (auth_bp, dashboard_bp, products_bp, sales_bp, purchases_bp, expenses_bp,
                reports_bp, settings_bp, workspace_bp, payments_bp, webhooks_bp,
-               returns_bp, gst_bp, tally_bp, insights_bp, shop_bp, assistant_bp):
+               returns_bp, gst_bp, tally_bp, insights_bp, shop_bp, assistant_bp,
+               billing_bp, platform_bp):
         app.register_blueprint(bp)
 
     @app.before_request
@@ -90,7 +94,10 @@ def create_app(config_name=None, test_config=None):
         from uuid import uuid4
         g.started = time.monotonic()
         g.request_id = uuid4().hex[:12]
-        if request.endpoint not in ("static", "products.upload_image", "shop.upload_media") and request.content_length and request.content_length > 1024 * 1024:
+        if request.endpoint not in (
+            "static", "products.upload_image", "shop.upload_media",
+            "assistant.stt_transcribe", "assistant.voice_enroll", "assistant.voice_verify",
+        ) and request.content_length and request.content_length > 1024 * 1024:
             from werkzeug.exceptions import RequestEntityTooLarge
             raise RequestEntityTooLarge()
         if request.endpoint in ("static", "healthz", "readyz"):
@@ -99,10 +106,26 @@ def create_app(config_name=None, test_config=None):
         load_user()
         g.business = BusinessSettings.get()
         g.branch = None
+        g.business_type = "general"
         if getattr(g, "user", None):
             g.branch = db.session.get(Branch, tenancy.current_branch_id())
             if g.branch is None or g.branch.tenant_id != g.user.tenant_id:
                 g.branch = tenancy.default_branch(g.user.tenant_id)
+            from app.models import Tenant
+            from app.services import commercial
+            tenant = db.session.get(Tenant, g.user.tenant_id)
+            if tenant is not None:
+                g.business_type = tenant.business_type or "general"
+                try:
+                    if commercial.sync_trial_notifications(tenant):
+                        db.session.commit()
+                except Exception:
+                    db.session.rollback()
+
+    @app.teardown_request
+    def reset_request_tenancy(_exc):
+        # Never let a request's tenant/branch context leak to the next request or caller on this thread.
+        tenancy.set_context(1, 1)
 
     @app.context_processor
     def common_context():
@@ -113,7 +136,23 @@ def create_app(config_name=None, test_config=None):
         user = getattr(g, "user", None)
         branches = []
         shop_logo = None
+        from app.services import business_types, commercial
+        biz_type = "general"
+        entitlement = None
+        notifications = []
+        unread_notifications = 0
+        try:
+            plans = commercial.list_plans()
+        except Exception:
+            db.session.rollback()
+            plans = commercial.default_plans()
+        try:
+            trial_days = commercial.get_trial_days()
+        except Exception:
+            db.session.rollback()
+            trial_days = 60
         if user:
+            biz_type = getattr(g, "business_type", None) or "general"
             branches = db.session.scalars(
                 select(Branch).where(Branch.tenant_id == user.tenant_id, Branch.is_active.is_(True))
                 .order_by(Branch.is_default.desc(), Branch.name)
@@ -125,6 +164,14 @@ def create_app(config_name=None, test_config=None):
                         ShopMedia.tenant_id == user.tenant_id, ShopMedia.kind == "logo"
                     ).order_by(ShopMedia.id.desc())
                 )
+            try:
+                entitlement = commercial.effective_entitlements(user.tenant_id)
+                notifications = commercial.notifications_for(user.tenant_id, limit=6)
+                unread_notifications = commercial.unread_notification_count(user.tenant_id)
+            except Exception:
+                db.session.rollback()
+        biz_info = business_types.get(biz_type)
+        biz_modules = {name: (name in biz_info["modules"]) for name in business_types.ALL_MODULES}
         return {
             "business": business, "current_user": user,
             "current_branch": getattr(g, "branch", None),
@@ -134,6 +181,13 @@ def create_app(config_name=None, test_config=None):
             "today": business_today(business.timezone), "demo_mode": app.config["DEMO_MODE"],
             "errors": {}, "form": {},
             "period_options": PERIOD_OPTIONS, "gst_state_codes": gst.STATE_CODES,
+            "plans": plans, "trial_days": trial_days,
+            "business_type_choices": business_types.choices(),
+            "entitlement": entitlement, "biz_type": biz_type, "biz_info": biz_info,
+            "biz_terms": biz_info["terms"], "biz_modules": biz_modules,
+            "feature_enabled": lambda feature: bool(entitlement and feature in entitlement.features),
+            "feature_labels": commercial.FEATURE_LABELS,
+            "notifications": notifications, "unread_notifications": unread_notifications,
         }
 
 
@@ -203,7 +257,7 @@ def create_app(config_name=None, test_config=None):
         response.headers["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=()"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; script-src 'self'; style-src 'self'; "
-            "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+            "img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
         )
         if request.is_secure or current_app.config.get("SESSION_COOKIE_SECURE"):
             # HTTPS-only deployments (Render/Cloudflare) may not expose the

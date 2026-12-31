@@ -1,5 +1,6 @@
 from flask import Blueprint, Response, abort, g, render_template
 from app.blueprints.common import period_from_request
+from app.blueprints.guards import feature_required
 from app.services.permissions import permission_required
 from app.services import reports
 from app.services.clock import business_today
@@ -9,6 +10,7 @@ bp = Blueprint("reports", __name__, url_prefix="/reports")
 
 @bp.get("")
 @permission_required("reports.view")
+@feature_required("reports", allow_expired=True)
 def index():
     period = period_from_request()
     return render_template("reports.html", data=reports.report_pack(period), period=period)
@@ -16,6 +18,7 @@ def index():
 
 @bp.get("/export/<kind>")
 @permission_required("reports.view")
+@feature_required("reports", allow_expired=True)
 def export(kind):
     period = period_from_request()
     currency = g.business.currency

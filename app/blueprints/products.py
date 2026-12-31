@@ -1,24 +1,56 @@
 import io
 
 from flask import Blueprint, flash, g, redirect, render_template, request, send_file
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from app.blueprints.common import attempt, page_number, search_term
+from app.blueprints.guards import active_required
 from app.extensions import db
 from app.models import AuditEvent, Category, InventoryBalance, Product, ProductImage, ProductVariant, StockMovement
 from app.security import login_required
-from app.services import product_images, products, tenancy
-from app.services.errors import ConflictError, ValidationError
+from app.services import business_types, product_images, products, tenancy
+from app.services.errors import ConflictError, ServiceError, ValidationError
 from app.services.money import money_input
 from app.services.permissions import permission_required
 
 bp = Blueprint("products", __name__, url_prefix="/products")
+
+SORT_OPTIONS = {
+    "name": ("Name (A–Z)", (Product.name.asc(), Product.id.asc())),
+    "name_desc": ("Name (Z–A)", (Product.name.desc(), Product.id.desc())),
+    "sku": ("SKU", (Product.sku.asc(), Product.id.asc())),
+    "price": ("Selling price: low to high", (Product.selling_price_paise.asc(), Product.id.asc())),
+    "price_desc": ("Selling price: high to low", (Product.selling_price_paise.desc(), Product.id.asc())),
+    "stock": ("Stock: low to high", (Product.current_stock.asc(), Product.id.asc())),
+    "stock_desc": ("Stock: high to low", (Product.current_stock.desc(), Product.id.asc())),
+    "newest": ("Newest first", (Product.created_at.desc(), Product.id.desc())),
+}
 
 
 def _categories():
     return db.session.scalars(
         select(Category).where(Category.tenant_id == tenancy.current_tenant_id()).order_by(Category.name)
     ).all()
+
+
+def _catalog_summary(tenant_id: int) -> dict:
+    active_filters = (Product.tenant_id == tenant_id, Product.is_archived.is_(False))
+
+    def count_where(*conditions):
+        return db.session.scalar(
+            select(func.count(Product.id)).where(*active_filters, *conditions)
+        ) or 0
+
+    return {
+        "active": count_where(),
+        "low": count_where(Product.current_stock <= Product.low_stock_threshold),
+        "out": count_where(Product.current_stock <= 0),
+        "categories": db.session.scalar(
+            select(func.count(func.distinct(Product.category_id))).where(
+                *active_filters, Product.category_id.is_not(None)
+            )
+        ) or 0,
+    }
 
 
 @bp.get("")
@@ -46,13 +78,15 @@ def index():
         stmt = stmt.where(Product.current_stock <= Product.low_stock_threshold)
     elif stock == "out":
         stmt = stmt.where(Product.current_stock == 0)
-    sort = {"name": Product.name, "sku": Product.sku, "stock": Product.current_stock,
-            "price": Product.selling_price_paise}.get(request.args.get("sort"), Product.name)
+    sort_key = request.args.get("sort", "name")
+    sort_options = [(key, label) for key, (label, _order) in SORT_OPTIONS.items()]
+    order = SORT_OPTIONS.get(sort_key, SORT_OPTIONS["name"])[1]
     pagination = db.paginate(
-        stmt.order_by(sort, Product.id), page=page_number(), per_page=12, error_out=False
+        stmt.order_by(*order), page=page_number(), per_page=12, error_out=False
     )
     return render_template(
-        "products/list.html", pagination=pagination, categories=_categories(), filters=request.args
+        "products/list.html", pagination=pagination, categories=_categories(), filters=request.args,
+        sort_options=sort_options, summary=_catalog_summary(tenant_id),
     )
 
 
@@ -82,9 +116,11 @@ def product_form(product=None):
     elif product:
         form = _form_payload(product)
     else:
+        info = business_types.get(getattr(g, "business_type", None) or "general")
         form = {
-            "unit": "pc", "opening_stock": 0, "low_stock_threshold": 5,
-            "purchase_price": "0.00", "selling_price": "0.00", "gst_rate": "0",
+            "category": info["category"] or "",
+            "unit": info["default_unit"], "opening_stock": 0, "low_stock_threshold": 5,
+            "purchase_price": "0.00", "selling_price": "0.00", "gst_rate": info["default_gst_rate"],
         }
     return render_template(
         "products/form.html", product=product, form=form, errors=errors, categories=_categories()
@@ -93,12 +129,14 @@ def product_form(product=None):
 
 @bp.route("/new", methods=["GET", "POST"])
 @permission_required("catalog.manage")
+@active_required
 def create():
     return product_form()
 
 
 @bp.route("/<int(min=1,max=2147483647):product_id>/edit", methods=["GET", "POST"])
 @permission_required("catalog.manage")
+@active_required
 def edit(product_id):
     return product_form(products.get_product_or_404(product_id))
 
@@ -136,6 +174,7 @@ def detail(product_id):
 
 @bp.post("/<int(min=1,max=2147483647):product_id>/archive")
 @permission_required("catalog.manage")
+@active_required
 def archive(product_id):
     product = products.get_product_or_404(product_id)
     if request.form.get("archived") not in {"0", "1"}:
@@ -151,6 +190,7 @@ def archive(product_id):
 
 @bp.post("/<int(min=1,max=2147483647):product_id>/adjust")
 @permission_required("catalog.manage")
+@active_required
 def adjust(product_id):
     product = products.get_product_or_404(product_id)
     _, errors, status = attempt(lambda: products.adjust_stock(product, request.form, g.user.id))
@@ -162,6 +202,7 @@ def adjust(product_id):
 
 @bp.post("/<int(min=1,max=2147483647):product_id>/variants")
 @permission_required("catalog.manage")
+@active_required
 def add_variant(product_id):
     product = products.get_product_or_404(product_id)
     _, errors, status = attempt(lambda: products.create_variant(product, request.form, g.user.id))
@@ -173,6 +214,7 @@ def add_variant(product_id):
 
 @bp.post("/<int(min=1,max=2147483647):product_id>/variants/<int(min=1,max=2147483647):variant_id>/toggle")
 @permission_required("catalog.manage")
+@active_required
 def toggle_variant(product_id, variant_id):
     product = products.get_product_or_404(product_id)
     variant = products.get_variant_or_404(variant_id)
@@ -189,19 +231,35 @@ def toggle_variant(product_id, variant_id):
 
 @bp.post("/<int(min=1,max=2147483647):product_id>/images")
 @permission_required("catalog.manage")
+@active_required
 def upload_image(product_id):
     product = products.get_product_or_404(product_id)
     file_storage = request.files.get("image")
     try:
         product_images.upload_image(product, file_storage, g.user.id)
-    except Exception as exc:
-        from app.services.errors import ServiceError
+    except ServiceError as exc:
         db.session.rollback()
-        if not isinstance(exc, ServiceError):
-            raise
         flash(exc.message, "error")
         return redirect(f"/products/{product.id}#images", code=303)
     flash("Product image uploaded.", "success")
+    return redirect(f"/products/{product.id}#images", code=303)
+
+
+@bp.post("/<int(min=1,max=2147483647):product_id>/images/<int(min=1,max=2147483647):image_id>/replace")
+@permission_required("catalog.manage")
+@active_required
+def replace_image(product_id, image_id):
+    product = products.get_product_or_404(product_id)
+    image = product_images.get_image_or_404(image_id)
+    if image.product_id != product.id:
+        raise ConflictError("Image does not belong to this product.")
+    try:
+        product_images.replace_image(image, request.files.get("image"), g.user.id)
+    except ServiceError as exc:
+        db.session.rollback()
+        flash(exc.message, "error")
+        return redirect(f"/products/{product.id}#images", code=303)
+    flash("Product image replaced.", "success")
     return redirect(f"/products/{product.id}#images", code=303)
 
 
@@ -228,6 +286,7 @@ def media_thumb(image_id):
 
 @bp.post("/<int(min=1,max=2147483647):product_id>/images/<int(min=1,max=2147483647):image_id>/delete")
 @permission_required("catalog.manage")
+@active_required
 def delete_image(product_id, image_id):
     product = products.get_product_or_404(product_id)
     image = product_images.get_image_or_404(image_id)
@@ -240,6 +299,7 @@ def delete_image(product_id, image_id):
 
 @bp.post("/<int(min=1,max=2147483647):product_id>/images/<int(min=1,max=2147483647):image_id>/primary")
 @permission_required("catalog.manage")
+@active_required
 def primary_image(product_id, image_id):
     product = products.get_product_or_404(product_id)
     image = product_images.get_image_or_404(image_id)

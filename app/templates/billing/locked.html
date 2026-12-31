@@ -1,0 +1,56 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui with context %}
+{% block title %}{{ 'Trial expired' if reason == 'expired' else (feature_label ~ ' locked') }}{% endblock %}
+{% block content %}
+<div class="locked-page">
+  <div class="page-heading">
+    <div>
+      <p class="eyebrow">{{ 'TRIAL EXPIRED · READ-ONLY' if reason == 'expired' else 'FEATURE LOCKED' }}</p>
+      <h1>{{ 'Your trial has ended' if reason == 'expired' else (feature_label ~ ' is not in your plan') }}<span class="accent-dot">.</span></h1>
+      <p class="page-description">{{ message }}</p>
+    </div>
+  </div>
+  {% if entitlement %}
+  <section class="card">
+    <div class="card-heading">
+      <div><p class="eyebrow">CURRENT ACCESS</p><h2>{{ entitlement.status_label }}</h2></div>
+      <span class="commercial-badge {% if entitlement.is_expired %}is-danger{% elif entitlement.is_trial %}is-warning{% elif entitlement.is_legacy %}is-neutral{% endif %}">{{ entitlement.plan_name }}</span>
+    </div>
+    {% if reason == 'expired' %}
+    <p class="muted">Your workspace is safe: existing records stay readable, exports remain available, and sign-in, billing and account security keep working. Subscribe to resume recording new sales, purchases, expenses and payments.</p>
+    {% else %}
+    <p class="muted">Your current plan is {{ entitlement.plan_name }}. Choose a plan that includes {{ feature_label }} to unlock it. Existing data in this module is preserved.</p>
+    {% endif %}
+    <div class="heading-actions">
+      <a class="btn btn-primary" href="/billing#plans">View plans &amp; upgrade {{ ui.icon('arrow') }}</a>
+      <a class="btn btn-secondary" href="/">Back to overview</a>
+    </div>
+  </section>
+  {% endif %}
+  {% set plans_to_show = relevant_plans if reason == 'plan' and relevant_plans else plans %}
+  {% if plans_to_show %}
+  <section class="commercial-section" aria-labelledby="locked-plans-title">
+    <h2 id="locked-plans-title">{{ 'Plans that include this feature' if reason == 'plan' else 'Choose a monthly plan' }}</h2>
+    <div class="commercial-grid commercial-section">
+      {% for plan in plans_to_show %}
+      <article class="plan-card">
+        <div><h3>{{ plan.name }}</h3><p class="plan-price">{{ plan.price_paise|money }} <small>/ month</small></p></div>
+        <p class="plan-summary">{{ plan.summary }}</p>
+        <div class="plan-meta">
+          <span class="commercial-badge is-neutral">{{ plan.limits.max_users or 'Unlimited' }} users</span>
+          <span class="commercial-badge is-neutral">{{ plan.limits.max_branches or 'Unlimited' }} branches</span>
+        </div>
+        <ul class="plan-features">
+          {% for feature in plan.features %}
+          <li>{{ ui.icon('check') }}<span>{{ feature_labels.get(feature, feature) }}</span></li>
+          {% endfor %}
+        </ul>
+        <a class="btn btn-primary" href="/billing#plans">Choose {{ plan.name }}</a>
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+  {% if not billing_configured %}<p class="commercial-note">Online checkout is not configured yet. A platform administrator must add Razorpay billing credentials.</p>{% endif %}
+</div>
+{% endblock %}

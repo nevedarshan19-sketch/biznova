@@ -11,6 +11,7 @@
       <p class="eyebrow">WELCOME TO BIZNOVA · INDIA-FIRST WORKSPACE</p>
       <h1>Build your digital <span class="accent-dot">shop.</span></h1>
       <p class="page-description">Upload real photographs of your own shop so every login feels like stepping behind your counter. You can skip any optional step and update everything later.</p>
+    <p class="hint">Setup for <strong>{{ biz_info.label }}</strong>: {{ biz_info.onboarding_focus[0] }} · {{ biz_info.onboarding_focus[1] }}.</p>
     </div>
     <form method="post" action="/shop/onboarding/skip">
       {{ ui.csrf() }}

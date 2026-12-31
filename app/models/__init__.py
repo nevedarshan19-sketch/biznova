@@ -27,6 +27,18 @@ from app.models.ops import (
     AuditEvent, IdempotencyRecord, LoginAttempt,
     TallyLedgerMapping, TallyExport,
 )
+from app.models.assistant import (
+    AssistantConversation, AssistantMessage, UserAssistantPreference,
+    VoiceIdentity, VoiceChallenge, AIUsageLog,
+    ASSISTANT_LANGUAGES, VOICE_GENDERS, VOICE_PROVIDERS, ASSISTANT_PERSONALITIES,
+)
+from app.models.commercial import (
+    Plan, BillingOrder, BillingWebhookEvent, TenantNotification,
+    PlatformAdmin, PlatformSetting,
+    BILLING_CREATED, BILLING_PAID, BILLING_FAILED, BILLING_CANCELLED, BILLING_STATUSES,
+    PLAN_STARTER, PLAN_PROFESSIONAL, PLAN_BUSINESS, PLAN_CODES,
+    TRIAL_DAYS_DEFAULT, TRIAL_DAYS_MAX, TRIAL_EXTENSION_MAX_DAYS, TRIAL_MILESTONES,
+)
 
 __all__ = [
     "utcnow", "Tenant", "Branch", "User", "ROLES", "ROLE_LABELS",
@@ -43,4 +55,12 @@ __all__ = [
     "REFUND_REQUESTED", "REFUND_PROCESSED", "REFUND_FAILED", "MANUAL_REFUND_RECORDED",
     "PAYMENT_METHOD_CASH", "PAYMENT_METHOD_UPI", "PAYMENT_METHODS",
     "AuditEvent", "IdempotencyRecord", "LoginAttempt", "TallyLedgerMapping", "TallyExport",
+    "AssistantConversation", "AssistantMessage", "UserAssistantPreference",
+    "VoiceIdentity", "VoiceChallenge", "AIUsageLog",
+    "ASSISTANT_LANGUAGES", "VOICE_GENDERS", "VOICE_PROVIDERS", "ASSISTANT_PERSONALITIES",
+    "Plan", "BillingOrder", "BillingWebhookEvent", "TenantNotification",
+    "PlatformAdmin", "PlatformSetting",
+    "BILLING_CREATED", "BILLING_PAID", "BILLING_FAILED", "BILLING_CANCELLED", "BILLING_STATUSES",
+    "PLAN_STARTER", "PLAN_PROFESSIONAL", "PLAN_BUSINESS", "PLAN_CODES",
+    "TRIAL_DAYS_DEFAULT", "TRIAL_DAYS_MAX", "TRIAL_EXTENSION_MAX_DAYS", "TRIAL_MILESTONES",
 ]

@@ -1,0 +1,27 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui with context %}
+{% block title %}Platform console sign in{% endblock %}
+{% block body_class %}platform-login-layout{% endblock %}
+{% block content %}
+<div class="platform-login">
+  <div class="auth-card card">
+    <p class="eyebrow">PLATFORM OPERATIONS</p>
+    <h1>Platform console<span class="accent-dot">.</span></h1>
+    <p class="muted">Separate operator sign-in for trials, plan entitlements and billing oversight. Workspace user accounts cannot access this console.</p>
+    {{ ui.error_summary() }}
+    <form method="post" action="/platform/login" class="form-stack">
+      {{ ui.csrf() }}
+      <div class="field">
+        <label for="platform-username">Platform username</label>
+        <input id="platform-username" name="username" required maxlength="80" autocomplete="username" value="{{ form.get('username', '') }}">
+      </div>
+      <div class="field">
+        <label for="platform-password">Password</label>
+        <input id="platform-password" name="password" type="password" required maxlength="1024" autocomplete="current-password">
+      </div>
+      <button class="btn btn-primary" type="submit">Sign in to platform {{ ui.icon('arrow') }}</button>
+    </form>
+    <p class="hint">Platform administrators are created from the server CLI: <span class="mono">flask --app run create-platform-admin</span>.</p>
+  </div>
+</div>
+{% endblock %}

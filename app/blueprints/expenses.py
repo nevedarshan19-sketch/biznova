@@ -1,6 +1,7 @@
 from flask import Blueprint, flash, g, redirect, render_template, request
 from sqlalchemy import or_, select
 from app.blueprints.common import attempt, page_number, period_from_request, search_term
+from app.blueprints.guards import active_required
 from app.extensions import db
 from app.models import AuditEvent, Expense
 from app.security import login_required
@@ -60,12 +61,14 @@ def expense_form(expense=None):
 
 @bp.route("/new", methods=["GET", "POST"])
 @permission_required("expenses.manage")
+@active_required
 def create():
     return expense_form()
 
 
 @bp.route("/<int(min=1,max=2147483647):expense_id>/edit", methods=["GET", "POST"])
 @permission_required("expenses.manage")
+@active_required
 def edit(expense_id):
     return expense_form(expenses.get_expense_or_404(expense_id))
 
@@ -83,6 +86,7 @@ def detail(expense_id):
 
 @bp.post("/<int(min=1,max=2147483647):expense_id>/void")
 @permission_required("expenses.manage")
+@active_required
 def void(expense_id):
     expense = expenses.get_expense_or_404(expense_id)
     _, errors, status = attempt(lambda: expenses.void_expense(expense_id, request.form.get("reason", ""), g.user.id))

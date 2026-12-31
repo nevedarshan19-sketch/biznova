@@ -1,19 +1,145 @@
 {% extends 'base.html' %}
 {% import '_ui.html' as ui with context %}
 {% block title %}Products{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/catalogue.css') }}">
+<script src="{{ url_for('static', filename='js/catalogue.js') }}" defer></script>
+{% endblock %}
 {% block content %}
-<div class="page-heading"><div><p class="eyebrow">YOUR CATALOG</p><h1>Products<span class="accent-dot">.</span></h1><p class="page-description">An organized catalog. Stock you can count on.</p></div><a class="btn btn-primary" href="/products/new">{{ ui.icon('plus') }}Add product</a></div>
+<div class="catalogue-shell">
+<section class="catalogue-hero">
+  <div class="catalogue-hero-copy">
+    <p class="eyebrow">YOUR CATALOG</p>
+    <h1>Products<span class="accent-dot">.</span></h1>
+    <p class="page-description">An organized catalog. Stock you can count on.</p>
+    <div class="catalogue-hero-actions">
+      <a class="btn btn-primary" href="/products/new">{{ ui.icon('plus') }}Add product</a>
+      <span class="catalogue-hero-note">Live inventory · whole units</span>
+    </div>
+  </div>
+  <dl class="catalogue-stats" aria-label="Catalog summary">
+    <div class="catalogue-stat">
+      <dt>Active products</dt>
+      <dd>{{ summary.active }}</dd>
+    </div>
+    <div class="catalogue-stat">
+      <dt>Low stock</dt>
+      <dd>{{ summary.low }}</dd>
+    </div>
+    <div class="catalogue-stat">
+      <dt>Out of stock</dt>
+      <dd>{{ summary.out }}</dd>
+    </div>
+    <div class="catalogue-stat">
+      <dt>Categories</dt>
+      <dd>{{ summary.categories }}</dd>
+    </div>
+  </dl>
+</section>
 {{ ui.error_summary() }}
-<form method="get" action="/products" class="filter-bar card filter-card no-print">
-{{ ui.input('q', 'Search products', value=filters.get('q', ''), placeholder='Name or SKU', type='search') }}
-<div class="field"><label for="category">Category</label><select id="category" name="category"><option value="">All categories</option>{% for category in categories %}<option value="{{ category.id }}" {% if filters.get('category', '')|string == category.id|string %}selected{% endif %}>{{ category.name }}</option>{% endfor %}</select></div>
-<div class="field"><label for="status">Catalog status</label><select id="status" name="status">{% for value, label in [('active','Active'),('archived','Archived'),('all','All statuses')] %}<option value="{{ value }}" {% if filters.get('status','active') == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
-<div class="field"><label for="sort">Sort by</label><select id="sort" name="sort">{% for value, label in [('name','Name'),('sku','SKU'),('stock','Stock'),('price','Selling price')] %}<option value="{{ value }}" {% if filters.get('sort','name') == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div><div class="filter-actions"><button type="submit" class="btn btn-secondary">Apply filters</button><a class="text-link" href="/products">Reset</a></div></form>
+<form method="get" action="/products" class="filter-bar card filter-card catalogue-filters no-print" role="search" aria-label="Search and filter products">
+  {{ ui.input('q', 'Search products', value=filters.get('q', ''), placeholder='Name, SKU or barcode', type='search') }}
+  <div class="field">
+    <label for="category">Category</label>
+    <select id="category" name="category">
+      <option value="">All categories</option>
+      {% for category in categories %}<option value="{{ category.id }}" {% if filters.get('category', '')|string == category.id|string %}selected{% endif %}>{{ category.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="status">Catalog status</label>
+    <select id="status" name="status">
+      {% for value, label in [('active','Active'),('archived','Archived'),('all','All statuses')] %}<option value="{{ value }}" {% if filters.get('status','active') == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="sort">Sort by</label>
+    <select id="sort" name="sort">
+      {% for value, label in sort_options %}<option value="{{ value }}" {% if filters.get('sort','name') == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="filter-actions">
+    <button type="submit" class="btn btn-primary">{{ ui.icon('search') }}Apply filters</button>
+    <a class="text-link" href="/products">Reset</a>
+  </div>
+</form>
 {% set tab_params = request.args.to_dict() %}{% set _ = tab_params.pop('page', none) %}{% set _ = tab_params.pop('stock', none) %}{% set active_stock = filters.get('stock', 'all') %}
-<nav class="segmented stock-tabs no-print" aria-label="Stock level">
-<a href="{{ url_for('products.index', stock='all', **tab_params) }}" class="{{ 'is-active' if active_stock == 'all' }}" {% if active_stock == 'all' %}aria-current="page"{% endif %}>All stock</a>
-<a href="{{ url_for('products.index', stock='low', **tab_params) }}" class="{{ 'is-active' if active_stock == 'low' }}" {% if active_stock == 'low' %}aria-current="page"{% endif %}>Low stock</a>
-<a href="{{ url_for('products.index', stock='out', **tab_params) }}" class="{{ 'is-active' if active_stock == 'out' }}" {% if active_stock == 'out' %}aria-current="page"{% endif %}>Out of stock</a>
-</nav>
-<section class="card"><div class="card-heading"><div><h2>Product catalog <span class="count-badge">{{ pagination.total }}</span></h2><p class="muted">Live inventory · whole units</p></div></div>{% if pagination.items %}<div class="table-scroll" tabindex="0" role="region" aria-label="Product catalog"><table><thead><tr><th scope="col">Product</th><th scope="col">Category</th><th scope="col" class="numeric">Selling price</th><th scope="col" class="numeric">GST</th><th scope="col" class="numeric">On hand</th><th scope="col">Stock status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>{% for product in pagination.items %}{% set image = product.primary_image %}<tr><td><div class="product-cell">{% if image %}<img class="product-thumb" src="/products/media/{{ image.id }}/thumb" alt="" loading="lazy" width="40" height="40">{% else %}<span class="product-thumb product-thumb-placeholder" aria-hidden="true">{{ product.name[:1]|upper }}</span>{% endif %}<div><a class="cell-link" href="/products/{{ product.id }}">{{ product.name }}</a><small class="cell-meta mono">{{ product.sku }}{% if product.hsn_code %} · HSN {{ product.hsn_code }}{% endif %}{% if product.tax_inclusive %} · incl.{% endif %}</small></div></div></td><td>{{ product.category.name if product.category else 'General' }}</td><td class="numeric amount">{{ product.selling_price_paise|money }}</td><td class="numeric">{{ '%g'|format(product.gst_rate_bps / 100) }}%</td><td class="numeric"><strong>{{ product.current_stock }}</strong> <span class="muted">{{ product.unit }}</span></td><td>{{ ui.stock(product) }}</td><td><a class="icon-button" href="/products/{{ product.id }}/edit" aria-label="Edit {{ product.name }}">{{ ui.icon('edit') }}</a></td></tr>{% endfor %}</tbody></table></div>{{ ui.pagination_nav(pagination) }}{% else %}{{ ui.empty('No products to show', 'Try different filters, or add a product to start building your catalog.', '/products/new', 'Add product') }}{% endif %}</section>
+<div class="catalogue-toolbar no-print">
+  <nav class="segmented stock-tabs" aria-label="Stock level">
+    <a href="{{ url_for('products.index', stock='all', **tab_params) }}" class="{{ 'is-active' if active_stock == 'all' }}" {% if active_stock == 'all' %}aria-current="page"{% endif %}>All stock</a>
+    <a href="{{ url_for('products.index', stock='low', **tab_params) }}" class="{{ 'is-active' if active_stock == 'low' }}" {% if active_stock == 'low' %}aria-current="page"{% endif %}>Low stock</a>
+    <a href="{{ url_for('products.index', stock='out', **tab_params) }}" class="{{ 'is-active' if active_stock == 'out' }}" {% if active_stock == 'out' %}aria-current="page"{% endif %}>Out of stock</a>
+  </nav>
+  {% if categories %}
+  {% set pill_params = request.args.to_dict() %}{% set _ = pill_params.pop('page', none) %}{% set _ = pill_params.pop('category', none) %}
+  <nav class="catalogue-pills" aria-label="Browse by category">
+    <a class="catalogue-pill {{ 'is-active' if not filters.get('category') }}" href="{{ url_for('products.index', **pill_params) }}" {% if not filters.get('category') %}aria-current="page"{% endif %}>All</a>
+    {% for category in categories %}
+    <a class="catalogue-pill {{ 'is-active' if filters.get('category', '')|string == category.id|string }}" href="{{ url_for('products.index', **dict(pill_params, category=category.id)) }}" {% if filters.get('category', '')|string == category.id|string %}aria-current="page"{% endif %}>{{ category.name }}</a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+</div>
+<div class="catalogue-result-line">
+  <p class="muted">Showing <strong>{{ pagination.items|length }}</strong> of <strong>{{ pagination.total }}</strong> {{ 'product' if pagination.total == 1 else 'products' }}{% if filters.get('q') %} for “{{ filters.get('q') }}”{% endif %}</p>
+  {% if filters.get('stock') == 'low' %}<span class="badge badge-warning">Low stock filter</span>{% elif filters.get('stock') == 'out' %}<span class="badge badge-danger">Out of stock filter</span>{% endif %}
+</div>
+{% if pagination.items %}
+<ul class="catalogue-grid" aria-label="Product catalog">
+  {% for product in pagination.items %}
+  {% set image = product.primary_image %}
+  <li class="catalogue-item">
+    <article class="catalog-card" data-tilt data-tilt-strength="0.35">
+      <div class="catalog-card-media{% if not image %} is-placeholder{% endif %}" data-image-frame>
+        <a class="catalog-card-media-link" href="/products/{{ product.id }}" aria-label="View {{ product.name }}">
+          {% if image %}
+          <img src="/products/media/{{ image.id }}/thumb" alt="{{ product.name }}" width="480" height="360" loading="lazy" decoding="async" data-catalog-image>
+          {% endif %}
+          <span class="catalog-card-fallback" aria-hidden="true">
+            <span class="catalog-card-monogram">{{ product.name[:1]|upper }}</span>
+            <span class="catalog-card-fallback-label">Product image</span>
+          </span>
+        </a>
+        <div class="catalog-card-badges">{{ ui.stock(product) }}</div>
+      </div>
+      <div class="catalog-card-body">
+        <div class="catalog-card-topline">
+          <span class="catalog-card-category">{{ product.category.name if product.category else 'General' }}</span>
+          <span class="catalog-card-sku mono">{{ product.sku }}</span>
+        </div>
+        <h2 class="catalog-card-title"><a href="/products/{{ product.id }}">{{ product.name }}</a></h2>
+        <dl class="catalog-card-pricing">
+          <div class="catalog-price catalog-price-selling">
+            <dt>Selling price</dt>
+            <dd>{{ product.selling_price_paise|money }}</dd>
+          </div>
+          <div class="catalog-price">
+            <dt>Purchase price</dt>
+            <dd>{{ product.purchase_price_paise|money }}</dd>
+          </div>
+        </dl>
+        <div class="catalog-card-meta">
+          <div class="catalog-stock">
+            <span>Available stock</span>
+            <strong class="{% if product.current_stock <= 0 %}text-danger{% elif product.current_stock <= product.low_stock_threshold %}text-warning{% endif %}">{{ product.current_stock }} <small>{{ product.unit }}</small></strong>
+          </div>
+          <div class="catalog-gst">
+            <span>GST</span>
+            <strong>{{ '%g'|format(product.gst_rate_bps / 100) }}%</strong>
+          </div>
+        </div>
+        <div class="catalog-card-footer">
+          <a class="catalog-card-link" href="/products/{{ product.id }}">View details {{ ui.icon('arrow') }}</a>
+          {% if can('catalog.manage') %}<a class="icon-button catalog-edit" href="/products/{{ product.id }}/edit" aria-label="Edit {{ product.name }}" title="Edit {{ product.name }}">{{ ui.icon('edit') }}</a>{% endif %}
+        </div>
+      </div>
+    </article>
+  </li>
+  {% endfor %}
+</ul>
+{{ ui.pagination_nav(pagination) }}
+{% else %}
+<section class="card catalogue-empty">{{ ui.empty('No products to show', 'Try different filters, or add a product to start building your catalog.', '/products/new', 'Add product') }}</section>
+{% endif %}
+</div>
 {% endblock %}

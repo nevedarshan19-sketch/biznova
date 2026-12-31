@@ -1,5 +1,6 @@
 """Workspace onboarding, staff accounts, roles and branches."""
 import re
+from datetime import timedelta
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -7,9 +8,9 @@ from sqlalchemy.exc import IntegrityError
 from app.extensions import db
 from app.models import (
     AuditEvent, Branch, BusinessSettings, Tenant, User, ROLES, ROLE_LABELS,
-    ROLE_OWNER, ROLE_MANAGER, ROLE_ACCOUNTANT, ROLE_CASHIER, ROLE_INVENTORY_MANAGER,
+    ROLE_OWNER, ROLE_MANAGER, ROLE_ACCOUNTANT, ROLE_CASHIER, ROLE_INVENTORY_MANAGER, utcnow,
 )
-from app.services import audit, gst, tenancy
+from app.services import audit, business_types, commercial, gst, tenancy
 from app.services.errors import ConflictError, ForbiddenError, FormValidator, NotFoundError, ValidationError
 from app.services.permissions import has_permission
 from app.services.transactions import atomic_write, fresh_entity
@@ -36,6 +37,9 @@ def register_workspace(form) -> User:
     username = validator.text("username", "Username", required=True, max_len=40).lower()
     display_name = validator.text("display_name", "Your name", required=True, max_len=120)
     state_code = validator.text("state_code", "State code", required=False, max_len=2, default="27") or "27"
+    business_type = str(form.get("business_type", "") or "").strip() or "general"
+    if not business_types.valid(business_type):
+        validator.errors["business_type"] = "Choose a valid business type."
     password = form.get("password", "")
     if not USERNAME_RE.fullmatch(username):
         validator.errors["username"] = "Use 3–40 lowercase letters, digits, dots, underscores or dashes."
@@ -46,7 +50,15 @@ def register_workspace(form) -> User:
     if db.session.scalar(select(User.id).where(User.username == username)):
         validator.errors["username"] = "That username is already taken."
     validator.raise_if_errors()
-    tenant = Tenant(name=business_name, slug=tenancy.uniq_slug(business_name))
+    # The trial starts once, at workspace registration, and never resets for new
+    # users or future logins. Duration is capped at 60 days by the service.
+    now = utcnow()
+    trial_ends_at = now + timedelta(days=commercial.get_trial_days())
+    tenant = Tenant(
+        name=business_name, slug=tenancy.uniq_slug(business_name),
+        business_type=business_type, trial_started_at=now, trial_ends_at=trial_ends_at,
+        trial_extended_days=0, is_grandfathered=False,
+    )
     db.session.add(tenant)
     db.session.flush()
     branch = Branch(
@@ -58,6 +70,7 @@ def register_workspace(form) -> User:
     settings = BusinessSettings(
         tenant_id=tenant.id, business_name=business_name, currency="INR",
         timezone="Asia/Kolkata", theme="light", state_code=state_code,
+        category=business_types.category_for(business_type),
     )
     db.session.add(settings)
     owner = User(
@@ -67,10 +80,19 @@ def register_workspace(form) -> User:
     owner.set_password(password)
     db.session.add(owner)
     db.session.flush()
-    audit.log_event(
-        "workspace.created", "tenant", tenant.id,
-        f"Created workspace {business_name}", details={"slug": tenant.slug}, user_id=owner.id,
-    )
+    token = tenancy.set_context(tenant.id, branch.id)
+    try:
+        audit.log_event(
+            "workspace.created", "tenant", tenant.id,
+            f"Created workspace {business_name}",
+            details={
+                "slug": tenant.slug, "business_type": business_type,
+                "trial_started_at": now.isoformat(), "trial_ends_at": trial_ends_at.isoformat(),
+            },
+            user_id=owner.id,
+        )
+    finally:
+        tenancy.restore_context(token)
     db.session.commit()
     return owner
 
@@ -79,6 +101,7 @@ def register_workspace(form) -> User:
 def create_employee(form, actor):
     if not has_permission("team.manage", actor):
         raise ForbiddenError("Your role does not allow managing team members.")
+    commercial.assert_can_add_user(actor.tenant_id)
     validator = FormValidator(form)
     username = validator.text("username", "Username", required=True, max_len=40).lower()
     display_name = validator.text("display_name", "Display name", required=True, max_len=120)
@@ -181,6 +204,7 @@ def employees(tenant_id: int) -> list[User]:
 def create_branch(form, actor: User) -> Branch:
     if not has_permission("branches.manage", actor):
         raise ForbiddenError("Your role does not allow managing branches.")
+    commercial.assert_can_add_branch(actor.tenant_id)
     validator = FormValidator(form)
     name = validator.text("name", "Branch name", required=True, max_len=120)
     code = validator.text("code", "Branch code", required=True, max_len=24).upper()

@@ -6,7 +6,7 @@ from flask import (
 from sqlalchemy import select
 
 from app.extensions import db
-from app.models import AuditEvent, User, utcnow
+from app.models import AuditEvent, Tenant, User, utcnow
 from app.security import (
     clear_login_failures, clear_rate_bucket, client_ip, login_required, rate_limit_message,
     reserve_attempt, safe_next_url, start_session,
@@ -211,7 +211,11 @@ def signup():
                 # keep it in the quota so repeated registrations are bounded.
                 # It must not clear the login throttle bucket for this IP.
                 _finish_login(owner, clear_failures=False)
-                return redirect("/shop/onboarding", code=303)
+                from app.services import business_types
+                tenant = db.session.get(Tenant, owner.tenant_id)
+                if tenant is not None and business_types.module_enabled(tenant.business_type, "shop"):
+                    return redirect("/shop/onboarding", code=303)
+                return redirect("/", code=303)
     response = make_response(render_template(
         "auth/signup.html", errors=errors,
         form=request.form if request.method == "POST" else {},

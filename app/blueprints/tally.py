@@ -4,6 +4,7 @@ from datetime import date
 from flask import Blueprint, Response, flash, g, redirect, render_template, request
 from sqlalchemy import select
 
+from app.blueprints.guards import feature_required
 from app.extensions import db
 from app.models import BusinessSettings
 from app.services import gst_reports, tally, tenancy
@@ -29,6 +30,7 @@ def _default_period():
 
 @bp.get("")
 @permission_required("tally.view")
+@feature_required("tally")
 def index():
     default_start, default_end = _default_period()
     start = _parse_day(request.args.get("from")) or default_start
@@ -54,6 +56,7 @@ def index():
 
 @bp.post("/export")
 @permission_required("tally.export")
+@feature_required("tally", allow_expired=True)
 def export():
     kind = request.form.get("kind", "")
     fmt = request.form.get("format", "xml")
@@ -82,6 +85,7 @@ def export():
 
 @bp.post("/mappings")
 @permission_required("tally.export")
+@feature_required("tally")
 def save_mapping():
     try:
         tally.save_mapping(request.form, g.user)
@@ -93,6 +97,7 @@ def save_mapping():
 
 @bp.post("/mappings/<int(min=1,max=2147483647):mapping_id>/delete")
 @permission_required("tally.export")
+@feature_required("tally")
 def delete_mapping(mapping_id):
     try:
         tally.delete_mapping(mapping_id, g.user)

@@ -1,5 +1,7 @@
 .venv/
 .env
+.env.*
+!.env.example
 instance/
 __pycache__/
 *.py[cod]
@@ -8,7 +10,8 @@ __pycache__/
 htmlcov/
 .DS_Store
 artifacts/
-deploy/*.sqlite
+*.sqlite
+*.sqlite3
 *.sqlite-journal
 *.sqlite-wal
 *.sqlite-shm

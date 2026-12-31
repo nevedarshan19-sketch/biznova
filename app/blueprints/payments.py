@@ -6,6 +6,7 @@ from flask import Blueprint, abort, flash, g, make_response, redirect, render_te
 from app.extensions import csrf
 
 from app.blueprints.common import attempt
+from app.blueprints.guards import active_required, locked_response
 from app.services import payments
 from app.services.clock import business_today
 from app.services.errors import ServiceError, ValidationError
@@ -84,6 +85,7 @@ def cash_book():
 
 @bp.route("/sales/<int(min=1,max=2147483647):sale_id>/cash", methods=["GET", "POST"])
 @permission_required("payments.manage")
+@active_required
 def record_cash(sale_id):
     sale = payments.get_sale_for_tenant(sale_id)
     today = business_today(g.business.timezone)
@@ -178,6 +180,7 @@ def upi_qr_png(sale_id):
 
 @bp.route("/reconcile/<int(min=1,max=2147483647):sale_id>", methods=["GET", "POST"])
 @permission_required("payments.manage")
+@active_required
 def reconcile(sale_id):
     sale = payments.get_sale_for_tenant(sale_id)
     errors, status = {}, 200
@@ -226,6 +229,10 @@ def config():
     row = payments.get_config()
     errors, status = {}, 200
     if request.method == "POST":
+        from app.services import commercial
+        entitlement = commercial.effective_entitlements(g.user.tenant_id)
+        if entitlement.is_expired:
+            return locked_response(entitlement, None, "expired")
         _, errors, status = attempt(lambda: payments.save_config(request.form, g.user))
         if not errors:
             flash("Payment settings saved. Secrets are stored encrypted.", "success")
@@ -250,6 +257,7 @@ def config():
 
 @bp.post("/sales/<int(min=1,max=2147483647):sale_id>/new")
 @permission_required("payments.manage")
+@active_required
 def create(sale_id):
     key = request.form.get("idempotency_key") or secrets.token_urlsafe(24)
     channel = request.form.get("channel", "upi")
@@ -268,6 +276,7 @@ def create(sale_id):
 
 @bp.post("/<int(min=1,max=2147483647):payment_id>/manual-confirm")
 @permission_required("payments.manage")
+@active_required
 def manual_confirm(payment_id):
     payment = None
     try:
@@ -281,6 +290,7 @@ def manual_confirm(payment_id):
 
 @bp.post("/<int(min=1,max=2147483647):payment_id>/verify")
 @permission_required("payments.manage")
+@active_required
 def verify(payment_id):
     try:
         payment = payments.verify_checkout_payment(payment_id, request.form, g.user)
@@ -294,6 +304,7 @@ def verify(payment_id):
 
 @bp.post("/<int(min=1,max=2147483647):payment_id>/refund")
 @permission_required("payments.refund")
+@active_required
 def refund(payment_id):
     payment = payments.get_payment_or_404(payment_id)
     key = request.form.get("idempotency_key") or secrets.token_urlsafe(24)

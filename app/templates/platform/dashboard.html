@@ -1,0 +1,142 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui with context %}
+{% block title %}Platform console{% endblock %}
+{% block body_class %}platform-layout{% endblock %}
+{% block content %}
+<div class="platform-shell">
+  <header class="platform-top">
+    <div>
+      <p class="eyebrow">PLATFORM OPERATIONS · COMMERCIAL 1.0</p>
+      <h1>Platform console<span class="accent-dot">.</span></h1>
+      <p class="page-description">Signed in as {{ admin.display_name }} ({{ admin.username }}). Every trial extension and entitlement change is audited.</p>
+    </div>
+    <div class="heading-actions">
+      <a class="btn btn-secondary" href="/">Workspace home</a>
+      <form method="post" action="/platform/logout">{{ ui.csrf() }}<button class="btn btn-secondary" type="submit">Sign out</button></form>
+    </div>
+  </header>
+
+  <section class="platform-grid" aria-label="Workspace counts">
+    <div class="platform-card"><p class="eyebrow">TRIAL</p><h2>{{ counts.get('trial', 0) }}</h2><p class="muted">Workspaces in free trial</p></div>
+    <div class="platform-card"><p class="eyebrow">ACTIVE PAID</p><h2>{{ counts.get('active', 0) }}</h2><p class="muted">Workspaces on a paid plan</p></div>
+    <div class="platform-card"><p class="eyebrow">EXPIRED</p><h2>{{ counts.get('expired', 0) }}</h2><p class="muted">Read-only workspaces</p></div>
+    <div class="platform-card"><p class="eyebrow">GRANDFATHERED</p><h2>{{ counts.get('legacy', 0) }}</h2><p class="muted">Legacy active workspaces</p></div>
+  </section>
+
+  <section class="platform-card" id="settings" aria-labelledby="trial-settings-title">
+    <h2 id="trial-settings-title">Default trial duration</h2>
+    <p class="muted">Applies only to new workspaces created after saving. Maximum allowed is 60 days; existing trials are never shortened.</p>
+    <form method="post" action="/platform/settings/trial-days" class="platform-form-inline">
+      {{ ui.csrf() }}
+      <label for="trial-days">Trial days (1–60)
+        <input id="trial-days" name="trial_days" type="number" min="1" max="60" required value="{{ trial_days }}">
+      </label>
+      <button class="btn btn-primary btn-small" type="submit">Save default</button>
+    </form>
+  </section>
+
+  <section class="platform-card" id="plans" aria-labelledby="plans-admin-title">
+    <h2 id="plans-admin-title">Plan entitlements</h2>
+    <p class="muted">Feature gates and user/branch limits are enforced by the server from these settings. Leave a limit blank for unlimited.</p>
+    <div class="commercial-grid">
+      {% for plan in plans %}
+      <article class="plan-card">
+        <div><h3>{{ plan.name }}</h3><p class="plan-price">{{ plan.price_paise|money }} <small>/ month</small></p></div>
+        <form method="post" action="/platform/plans/{{ plan.code }}" class="form-stack">
+          {{ ui.csrf() }}
+          <fieldset class="fieldset-reset">
+            <legend class="field-label">Included features</legend>
+            <div class="checkbox-grid">
+              {% for feature in features %}
+              <label><input type="checkbox" name="features" value="{{ feature }}" {% if feature in plan.features %}checked{% endif %}> <span>{{ feature_labels.get(feature, feature) }}</span></label>
+              {% endfor %}
+            </div>
+          </fieldset>
+          <div class="form-grid">
+            <div class="field">
+              <label for="max-users-{{ plan.code }}">Max users</label>
+              <input id="max-users-{{ plan.code }}" name="max_users" type="number" min="1" max="100000" value="{{ plan.limits.get('max_users') or '' }}" placeholder="Unlimited">
+            </div>
+            <div class="field">
+              <label for="max-branches-{{ plan.code }}">Max branches</label>
+              <input id="max-branches-{{ plan.code }}" name="max_branches" type="number" min="1" max="100000" value="{{ plan.limits.get('max_branches') or '' }}" placeholder="Unlimited">
+            </div>
+          </div>
+          <button class="btn btn-primary btn-small" type="submit">Save {{ plan.name }}</button>
+        </form>
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="platform-card" id="tenants" aria-labelledby="tenants-title">
+    <h2 id="tenants-title">Workspaces, trials and subscriptions</h2>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Workspaces">
+      <table class="platform-table">
+        <thead><tr><th scope="col">Workspace</th><th scope="col">Business type</th><th scope="col">Status</th><th scope="col">Trial ends (UTC)</th><th scope="col">Plan ends (UTC)</th><th scope="col">Users / branches</th><th scope="col">Extend trial</th></tr></thead>
+        <tbody>
+          {% for row in tenants %}
+          {% set tenant = row.tenant %}
+          {% set ent = row.entitlement %}
+          <tr>
+            <td><strong>{{ tenant.name }}</strong><br><span class="muted mono">#{{ tenant.id }} · {{ tenant.slug }}</span></td>
+            <td>{{ tenant.business_type }}</td>
+            <td><span class="commercial-badge {% if ent.is_expired %}is-danger{% elif ent.is_trial %}is-warning{% elif ent.is_legacy %}is-neutral{% endif %}">{{ ent.status_label }}</span><br><small class="muted">{{ ent.plan_name }}</small></td>
+            <td>{{ tenant.trial_ends_at.strftime('%d %b %Y, %H:%M') if tenant.trial_ends_at else '—' }}{% if tenant.trial_extended_days %}<br><small class="muted">+{{ tenant.trial_extended_days }} extended day(s)</small>{% endif %}</td>
+            <td>{{ tenant.plan_expires_at.strftime('%d %b %Y, %H:%M') if tenant.plan_expires_at else '—' }}</td>
+            <td>{{ row.user_count }} / {{ row.branch_count }}</td>
+            <td>
+              {% if tenant.is_grandfathered %}
+                <small class="muted">Legacy active — no extension needed.</small>
+              {% elif ent.is_paid %}
+                <small class="muted">Paid plan active until expiry.</small>
+              {% else %}
+                <form method="post" action="/platform/tenants/{{ tenant.id }}/extend" class="platform-form-inline">
+                  {{ ui.csrf() }}
+                  <label>Days (1–60)
+                    <input name="days" type="number" min="1" max="60" required value="7">
+                  </label>
+                  <label>Audited reason
+                    <input name="reason" required minlength="3" maxlength="300" placeholder="Why this extension is needed">
+                  </label>
+                  <button class="btn btn-secondary btn-small" type="submit">Extend</button>
+                </form>
+                <small class="muted">Remaining extension budget: {{ 60 - (tenant.trial_extended_days or 0) }} day(s).</small>
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="7" class="muted">No workspaces yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="platform-grid">
+    <div class="platform-card" id="orders">
+      <h2>Recent billing orders</h2>
+      {% if recent_orders %}
+      <table class="platform-table">
+        <thead><tr><th scope="col">Order</th><th scope="col">Workspace</th><th scope="col">Plan</th><th scope="col">Amount</th><th scope="col">Status</th></tr></thead>
+        <tbody>
+          {% for order in recent_orders %}
+          <tr><td>#{{ order.id }}<br><small class="muted">{{ order.created_at.strftime('%d %b %H:%M') }}</small></td><td>{{ order.tenant_id }}</td><td>{{ order.plan_name }}</td><td>{{ order.amount_paise|money }}</td><td>{{ order.status }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}<p class="muted">No billing orders yet.</p>{% endif %}
+    </div>
+    <div class="platform-card">
+      <h2>Commercial audit trail</h2>
+      {% if recent_audit %}
+      <ol class="timeline">
+        {% for event in recent_audit %}
+        <li><span class="timeline-dot"></span><div><p>{{ event.summary }}</p><small class="muted">{{ event.created_at.strftime('%d %b %Y, %H:%M UTC') }} · tenant {{ event.tenant_id }} · {{ event.event_type }}</small></div></li>
+        {% endfor %}
+      </ol>
+      {% else %}<p class="muted">No platform events recorded yet.</p>{% endif %}
+    </div>
+  </section>
+</div>
+{% endblock %}

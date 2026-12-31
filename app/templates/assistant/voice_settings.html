@@ -1,0 +1,166 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui with context %}
+{% block title %}AI &amp; Voice Settings{% endblock %}
+{% block head %}
+<script src="{{ url_for('static', filename='js/voice-settings.js') }}" defer></script>
+{% endblock %}
+{% block content %}
+<a class="back-link" href="/settings">{{ ui.icon('back') }}Settings</a>
+<div class="page-heading">
+  <div>
+    <p class="eyebrow">BIZNOVA UNIVERSAL AI 3.0</p>
+    <h1>AI &amp; Voice Settings<span class="accent-dot">.</span></h1>
+    <p class="page-description">Choose your language, assistant on/off state, device voice, speaking speed and pitch. Voice runs at ₹0 recurring cost using your browser's speech APIs, with an optional offline Piper voice when installed on your own server.</p>
+  </div>
+</div>
+
+<section class="card form-card" data-voice-settings data-saved-voice-id="{{ pref.voice_id or '' }}" data-piper-available="{{ 'true' if speech.piper.available else 'false' }}">
+  <div class="section-title"><span class="step-number">01</span><div><h2>Assistant &amp; voice preferences</h2><p class="muted">Saved per user account. Changes apply immediately in the floating assistant on your next page load or status refresh.</p></div></div>
+  <div class="form-grid-2">
+    <div class="field">
+      <label for="vs-language">Conversation language</label>
+      <select id="vs-language" data-vs-field="language">
+        {% for val, label in voice_languages %}
+        <option value="{{ val }}" {% if pref.language == val %}selected{% endif %}>{{ 'Auto detect (English / हिन्दी / मराठी / Hinglish)' if val == 'auto' else label }}</option>
+        {% endfor %}
+      </select>
+      <p class="hint">Marathi answers use Marathi (Devanagari) text. Hinglish uses romanized Hindi and replies in English letters.</p>
+    </div>
+    <div class="field">
+      <label for="vs-personality">Assistant personality</label>
+      <select id="vs-personality" data-vs-field="personality">
+        {% for val, label in [('friendly', 'Friendly &amp; warm business partner'), ('professional', 'Professional advisor'), ('calm', 'Calm &amp; patient mentor'), ('energetic', 'Energetic business coach')] %}
+        <option value="{{ val }}" {% if pref.personality == val %}selected{% endif %}>{{ label|safe }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="vs-provider">Speech provider</label>
+      <select id="vs-provider" data-vs-provider>
+        <option value="browser" {% if pref.voice_provider != 'piper' %}selected{% endif %}>Browser speech synthesis (₹0, uses device voices)</option>
+        <option value="piper" {% if pref.voice_provider == 'piper' %}selected{% endif %} {% if not speech.piper.available and pref.voice_provider != 'piper' %}disabled{% endif %}>Local Piper TTS (offline, optional{% if not speech.piper.available %} — not installed{% endif %})</option>
+      </select>
+      <p class="hint">Browser SpeechSynthesis is always the first fallback. No paid TTS or STT API is used or required.</p>
+    </div>
+    <div class="field" data-vs-device-voice-block>
+      <label for="vs-device-voice">Device voice</label>
+      <select id="vs-device-voice" data-vs-device-voice>
+        <option value="">Auto (best available for the conversation language)</option>
+      </select>
+      <p class="hint">Voices are detected dynamically from this device. Availability, pronunciation and quality vary by browser and operating system; no specific voice is assumed or guaranteed.</p>
+    </div>
+    <div class="field" data-vs-piper-block {% if pref.voice_provider != 'piper' %}hidden{% endif %}>
+      <label for="vs-piper-voice">Local Piper voice (offline)</label>
+      <select id="vs-piper-voice" data-vs-piper-voice {% if not speech.piper.voices %}disabled{% endif %}>
+        {% if speech.piper.voices %}
+          {% for v in speech.piper.voices %}
+          <option value="{{ v.id }}" {% if pref.voice_id == v.id %}selected{% endif %}>{{ v.label }} [{{ v.language }}]</option>
+          {% endfor %}
+        {% else %}
+          <option value="">No local Piper voice models installed</option>
+        {% endif %}
+      </select>
+      <p class="hint">Optional: install the Piper binary yourself and place downloaded <code>.onnx</code> models (for example a Hindi or Marathi voice) in the configured model folder. Nothing is downloaded automatically and no API key is needed.</p>
+    </div>
+    <div class="field">
+      <label for="vs-speed">Speaking speed</label>
+      <select id="vs-speed" data-vs-field="speech_speed">
+        {% for val in ['0.75', '0.9', '1.0', '1.15', '1.3', '1.5'] %}
+        <option value="{{ val }}" {% if (pref.speech_speed_bps / 100.0)|round(2) == val|float %}selected{% endif %}>{{ val }}x</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="vs-pitch">Voice pitch</label>
+      <select id="vs-pitch" data-vs-field="speech_pitch">
+        {% for val in ['0.8', '0.9', '1.0', '1.1', '1.2'] %}
+        <option value="{{ val }}" {% if (pref.speech_pitch_bps / 100.0)|round(2) == val|float %}selected{% endif %}>{{ val }}x</option>
+        {% endfor %}
+      </select>
+      <p class="hint">Pitch and speed are gentle adjustments only. They do not turn a browser voice into a human or a specific celebrity voice.</p>
+    </div>
+  </div>
+  <div class="stack">
+    <label class="checkbox-line"><input type="checkbox" data-vs-field="assistant_enabled" {% if pref.assistant_enabled %}checked{% endif %}> Enable the assistant for my account</label>
+    <label class="checkbox-line"><input type="checkbox" data-vs-field="auto_speak" {% if pref.auto_speak %}checked{% endif %}> Automatically speak assistant replies</label>
+    <label class="checkbox-line"><input type="checkbox" data-vs-field="text_only" {% if pref.text_only %}checked{% endif %}> Text-only mode (hide microphone &amp; disable spoken output)</label>
+    <label class="checkbox-line"><input type="checkbox" data-vs-field="voice_verify_enabled" {% if pref.voice_verify_enabled %}checked{% endif %} {% if not voice_status.enrolled %}disabled{% endif %}> Require owner voice verification before reading private business data</label>
+  </div>
+  <div class="heading-actions">
+    <button type="button" class="btn btn-primary" data-vs-save>Save preferences</button>
+    <button type="button" class="btn btn-secondary" data-vs-test-voice>Preview selected voice</button>
+    <button type="button" class="btn btn-secondary" data-vs-stop-voice hidden>Stop preview</button>
+    <span class="hint" data-vs-status role="status" aria-live="polite"></span>
+  </div>
+  <p class="hint" data-vs-preview-warning role="status" aria-live="polite" hidden></p>
+</section>
+
+<section class="card form-card">
+  <div class="section-title"><span class="step-number">02</span><div><h2>Compatibility &amp; diagnostics</h2><p class="muted">Checked live in this browser. Text chat always works even if speech is unavailable.</p></div></div>
+  <div class="fin-position-grid">
+    <div class="fin-pos-card"><small>Browser TTS</small><strong data-vs-compat="tts">Checking…</strong><span>SpeechSynthesis on this device</span></div>
+    <div class="fin-pos-card"><small>Device voices</small><strong data-vs-compat="voices">Checking…</strong><span>Detected dynamically</span></div>
+    <div class="fin-pos-card"><small>Selected language voice</small><strong data-vs-compat="lang-voice">Checking…</strong><span>Auto match or selected voice</span></div>
+    <div class="fin-pos-card"><small>Marathi (mr-IN) voice</small><strong data-vs-compat="marathi">Checking…</strong><span>Warns honestly when unavailable</span></div>
+    <div class="fin-pos-card"><small>Browser STT</small><strong data-vs-compat="stt">Checking…</strong><span>SpeechRecognition; typing always works</span></div>
+    <div class="fin-pos-card"><small>Microphone permission</small><strong data-vs-compat="mic">Checking…</strong><span>Asked only when you tap the mic</span></div>
+    <div class="fin-pos-card"><small>Local Piper TTS</small><strong data-vs-compat="piper">{{ 'Installed' if speech.piper.available else 'Not installed' }}</strong><span data-vs-compat="piper-detail">{{ speech.piper.reason or 'Optional offline server TTS is ready.' }}</span></div>
+    <div class="fin-pos-card"><small>Local Piper voices</small><strong data-vs-compat="piper-voices">{{ speech.piper.voice_count }}</strong><span>Offline models found on the server</span></div>
+  </div>
+  <p class="notice notice-info" data-vs-compat-warning role="status" hidden></p>
+  <p class="hint" data-vs-error role="alert" hidden></p>
+  <div class="field">
+    <label for="vs-detected-voices">Detected voices for this language</label>
+    <select id="vs-detected-voices" data-vs-detected-voices aria-label="Detected device voices"></select>
+    <p class="hint">This list is read-only diagnostics. Use “Device voice” above to choose a voice.</p>
+  </div>
+  <p class="hint">{{ speech.piper.install_hint }}</p>
+  <p class="hint">{{ speech.browser_voice_note }}</p>
+</section>
+
+<section class="card form-card">
+  <div class="section-title"><span class="step-number">03</span><div><h2>Provider status</h2><p class="muted">Live backend capability check. Credentials are never shown, and no paid speech provider is active.</p></div></div>
+  <div class="fin-position-grid">
+    <div class="fin-pos-card"><small>Universal LLM (optional)</small><strong>{{ ai_provider|upper if ai_configured else 'Unconfigured' }}</strong><span>{{ ai_model if ai_configured else 'Local business answers still work; set AI_API_KEY only if you want free-form AI' }}</span></div>
+    <div class="fin-pos-card"><small>Speech-to-Text</small><strong>Browser</strong><span>Zero-cost Web Speech API; no server speech upload</span></div>
+    <div class="fin-pos-card"><small>Text-to-Speech</small><strong>{{ 'PIPER' if pref.voice_provider == 'piper' and speech.piper.available else 'BROWSER' }}</strong><span>{{ 'Optional offline local Piper' if speech.piper.available else 'Browser SpeechSynthesis first fallback' }}</span></div>
+    <div class="fin-pos-card"><small>Web Search</small><strong>{{ 'Connected' if search_configured else 'Off' }}</strong><span>{{ 'Optional search active' if search_configured else 'AI_SEARCH_PROVIDER=none' }}</span></div>
+  </div>
+  <div class="notice notice-info">
+    <div>{{ ui.icon('shield') }}</div>
+    <div><strong>₹0 recurring voice cost</strong><p>{{ speech.note }}</p></div>
+  </div>
+</section>
+
+<section class="card form-card">
+  <div class="section-title"><span class="step-number">04</span><div><h2>Owner voice identity</h2><p class="muted">Encrypted speaker template bound strictly to your owner account. Raw audio is never saved.</p></div></div>
+  <div class="notice notice-info">
+    <div>{{ ui.icon('shield') }}</div>
+    <div><strong>Important authenticity note</strong><p>{{ voice_status.disclaimer }}</p></div>
+  </div>
+  {% if not voice_status.configured %}
+  <p class="muted">Speaker verification sidecar is currently <strong>disabled</strong> on this server. To enable it without overloading free-tier hosting, deploy <code>sidecar/voice_verifier/</code> separately and set <code>VOICE_VERIFY_PROVIDER=http_sidecar</code> and <code>VOICE_VERIFY_URL</code>.</p>
+  {% endif %}
+  <p>Enrollment status: <strong data-vi-state>{{ 'Enrolled (' ~ voice_status.identity.sample_count ~ ' samples)' if voice_status.enrolled else 'Not enrolled' }}</strong></p>
+  {% if g.user.role == 'owner' %}
+  <div class="form-grid-2">
+    <div class="field">
+      <label for="vs-password">Confirm password (step-up required)</label>
+      <input id="vs-password" type="password" autocomplete="current-password" placeholder="Required to enroll or delete">
+    </div>
+    <div class="field">
+      <label for="vs-mfa">Or MFA / recovery code</label>
+      <input id="vs-mfa" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="Optional if MFA enabled">
+    </div>
+  </div>
+  <div class="heading-actions">
+    <button type="button" class="btn btn-secondary" data-vi-get-challenge {% if not voice_status.configured %}disabled{% endif %}>Get spoken challenge</button>
+    <button type="button" class="btn btn-primary" data-vi-record {% if not voice_status.configured %}disabled{% endif %}>Record &amp; enroll (3 clips)</button>
+    <button type="button" class="btn btn-secondary" data-vi-delete {% if not voice_status.enrolled %}disabled{% endif %}>Delete voice identity</button>
+  </div>
+  <p class="hint" data-vi-challenge role="status" aria-live="polite"></p>
+  {% else %}
+  <p class="muted">Only the workspace owner can enroll or delete an owner voice identity.</p>
+  {% endif %}
+</section>
+{% endblock %}

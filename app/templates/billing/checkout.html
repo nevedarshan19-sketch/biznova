@@ -1,0 +1,81 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui with context %}
+{% block title %}Complete subscription payment{% endblock %}
+{% block content %}
+<div class="checkout-box">
+  <div class="page-heading">
+    <div>
+      <p class="eyebrow">SUBSCRIPTION CHECKOUT</p>
+      <h1>Complete your plan payment<span class="accent-dot">.</span></h1>
+      <p class="page-description">The order below was created on the server. Your plan activates only after the server verifies the Razorpay signature and confirms the captured payment with the provider.</p>
+    </div>
+    <a class="btn btn-secondary" href="/billing">Back to billing</a>
+  </div>
+
+  {{ ui.error_summary() }}
+
+  <section class="card">
+    <div class="card-heading">
+      <div><p class="eyebrow">ORDER #{{ order.id }}</p><h2>{{ order.plan_name }} plan — {{ order.amount_paise|money }}</h2></div>
+      <span class="commercial-badge {% if order.status == 'failed' %}is-danger{% elif order.status == 'paid' %}is-neutral{% elif order.status == 'cancelled' %}is-neutral{% else %}is-warning{% endif %}">{{ order.status }}</span>
+    </div>
+    <div class="checkout-order">
+      <div class="commercial-stat"><small>Provider</small><strong>{{ order.provider }}</strong></div>
+      <div class="commercial-stat"><small>Provider order ID</small><strong class="mono">{{ order.provider_order_id or '—' }}</strong></div>
+      <div class="commercial-stat"><small>Public key ID</small><strong class="mono">{{ key_id or 'Not configured' }}</strong></div>
+      <div class="commercial-stat"><small>Receipt</small><strong class="mono">{{ order.receipt }}</strong></div>
+      {% if order.paid_at %}<div class="commercial-stat"><small>Paid at (UTC)</small><strong>{{ order.paid_at.strftime('%d %b %Y, %H:%M') }}</strong></div>{% endif %}
+      {% if order.period_end %}<div class="commercial-stat"><small>Plan active until (UTC)</small><strong>{{ order.period_end.strftime('%d %b %Y, %H:%M') }}</strong></div>{% endif %}
+    </div>
+    {% if order.failure_reason %}<p class="commercial-note">Provider note: {{ order.failure_reason }}</p>{% endif %}
+  </section>
+
+  {% if order.status == 'created' %}
+    {% if not configured %}
+    <div class="notice notice-info" role="status">{{ ui.icon('info') }}<p>Online billing credentials are not configured on this server. Ask the platform administrator to add test-mode billing credentials before completing this order.</p></div>
+    {% else %}
+    <section class="card">
+      <h2>How payment completion works</h2>
+      <p class="muted">This app uses a strict Content-Security-Policy that does not allow third-party checkout scripts. Complete the payment for this exact order using the Razorpay order ID with your approved Razorpay payment flow, then submit the signed response below. The app verifies the HMAC signature and fetches the payment status directly from Razorpay before activating anything. A browser-only “success” message is never trusted.</p>
+      <p class="commercial-note">Expected amount: <strong>{{ order.amount_paise|money }} ({{ order.currency }})</strong> for order <span class="mono">{{ order.provider_order_id }}</span>.</p>
+      <div class="heading-actions">
+        <button class="btn btn-primary" type="button" data-reveal-verification>I have completed payment — enter verification details</button>
+      </div>
+      <div data-verification-panel hidden>
+        <form method="post" action="/billing/checkout/{{ order.id }}" class="form-stack commercial-section">
+          {{ ui.csrf() }}
+          <div class="form-grid">
+            <div class="field">
+              <label for="razorpay_order_id">Razorpay order ID</label>
+              <input id="razorpay_order_id" name="razorpay_order_id" required value="{{ order.provider_order_id }}" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="razorpay_payment_id">Razorpay payment ID</label>
+              <input id="razorpay_payment_id" name="razorpay_payment_id" required value="{{ form.get('razorpay_payment_id', '') }}" placeholder="pay_..." autocomplete="off">
+            </div>
+          </div>
+          <div class="field">
+            <label for="razorpay_signature">Razorpay signature</label>
+            <input id="razorpay_signature" name="razorpay_signature" required value="{{ form.get('razorpay_signature', '') }}" placeholder="HMAC-SHA256 signature from the payment response" autocomplete="off">
+            <p class="hint">The server checks this signature with the billing key secret, then confirms the payment is captured and matches this order and amount.</p>
+          </div>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit">Verify payment &amp; activate plan</button>
+          </div>
+        </form>
+      </div>
+      <form method="post" action="/billing/orders/{{ order.id }}/cancel" class="commercial-section">
+        {{ ui.csrf() }}
+        <button class="btn btn-secondary btn-small" type="submit">Cancel this unpaid order</button>
+      </form>
+    </section>
+    {% endif %}
+  {% elif order.status == 'paid' %}
+    <section class="card"><p>This order is paid and your plan is active.</p><a class="btn btn-primary" href="/billing">Back to billing</a></section>
+  {% elif order.status == 'failed' %}
+    <section class="card"><p>This order was marked failed by the payment provider. No plan was activated. You can return to billing and start a new order.</p><a class="btn btn-primary" href="/billing#plans">Choose a plan</a></section>
+  {% else %}
+    <section class="card"><p>This order was cancelled before payment. You can return to billing and start a new order.</p><a class="btn btn-primary" href="/billing#plans">Choose a plan</a></section>
+  {% endif %}
+</div>
+{% endblock %}

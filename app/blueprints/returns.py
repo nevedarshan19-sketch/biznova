@@ -2,6 +2,7 @@ import secrets
 
 from flask import Blueprint, flash, g, redirect, render_template, request
 
+from app.blueprints.guards import active_required, feature_required
 from app.models import Payment, Sale, SalesReturn
 from app.services import payments as payment_service
 from app.services import returns, tenancy
@@ -14,12 +15,15 @@ bp = Blueprint("returns", __name__, url_prefix="/returns")
 
 @bp.get("")
 @permission_required("returns.view")
+@feature_required("returns")
 def index():
     return render_template("returns/list.html", returns=returns.list_returns())
 
 
 @bp.route("/sales/<int(min=1,max=2147483647):sale_id>/new", methods=["GET", "POST"])
 @permission_required("returns.manage")
+@feature_required("returns")
+@active_required
 def create(sale_id):
     sale = payment_service.get_sale_for_tenant(sale_id)
     errors, status = {}, 200
@@ -44,6 +48,7 @@ def create(sale_id):
 
 @bp.get("/<int(min=1,max=2147483647):return_id>")
 @permission_required("returns.view")
+@feature_required("returns")
 def detail(return_id):
     row = returns.get_return_or_404(return_id)
     sale = payment_service.get_sale_for_tenant(row.sale_id)

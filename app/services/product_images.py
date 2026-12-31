@@ -91,6 +91,42 @@ def _encode(data: bytes) -> tuple[bytes, bytes, int, int]:
         raise ValidationError("That image could not be processed.", {"image": "Upload a different JPEG, PNG or WEBP image."})
 
 
+def _store_files(tenant_id: int, original_bytes: bytes, thumb_bytes: bytes):
+    """Write a unique original/thumbnail pair under the tenant upload folder."""
+    token = secrets.token_hex(16)
+    folder = _upload_root() / str(tenant_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    original_key = f"{tenant_id}/{token}.jpg"
+    thumb_key = f"{tenant_id}/{token}.thumb.jpg"
+    original_path, thumb_path = _upload_root() / original_key, _upload_root() / thumb_key
+    try:
+        original_path.write_bytes(original_bytes)
+        thumb_path.write_bytes(thumb_bytes)
+    except Exception:
+        _unlink_quietly(original_path, thumb_path)
+        raise
+    return original_key, thumb_key, original_path, thumb_path
+
+
+def _unlink_quietly(*paths) -> None:
+    for path in paths:
+        if path is None:
+            continue
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _remove_keys(keys, keep=()) -> None:
+    for key in keys:
+        if key and key not in keep:
+            try:
+                resolve_key(key).unlink(missing_ok=True)
+            except (OSError, NotFoundError):
+                pass
+
+
 def upload_image(product: Product, file_storage, user_id: int | None) -> ProductImage:
     tenant_id = tenancy.current_tenant_id()
     if product.tenant_id != tenant_id:
@@ -103,15 +139,7 @@ def upload_image(product: Product, file_storage, user_id: int | None) -> Product
     raw, _detected, original = _read_upload(file_storage)
     original_bytes, thumb_bytes, width, height = _encode(raw)
     sha256 = hashlib.sha256(original_bytes).hexdigest()
-    token = secrets.token_hex(16)
-    rel_dir = Path(str(tenant_id))
-    folder = _upload_root() / rel_dir
-    folder.mkdir(parents=True, exist_ok=True)
-    original_key = f"{rel_dir}/{token}.jpg"
-    thumb_key = f"{rel_dir}/{token}.thumb.jpg"
-    original_path, thumb_path = _upload_root() / original_key, _upload_root() / thumb_key
-    original_path.write_bytes(original_bytes)
-    thumb_path.write_bytes(thumb_bytes)
+    original_key, thumb_key, original_path, thumb_path = _store_files(tenant_id, original_bytes, thumb_bytes)
     try:
         image = ProductImage(
             tenant_id=tenant_id, product_id=product.id, storage_key=original_key,
@@ -130,12 +158,43 @@ def upload_image(product: Product, file_storage, user_id: int | None) -> Product
         return image
     except Exception:
         db.session.rollback()
-        for path in (original_path, thumb_path):
-            try:
-                path.unlink(missing_ok=True)
-            except OSError:
-                pass
+        _unlink_quietly(original_path, thumb_path)
         raise
+
+
+def replace_image(image: ProductImage, file_storage, user_id: int | None) -> ProductImage:
+    """Swap the stored file pair for an existing image, keeping its id, order and primary flag."""
+    tenant_id = tenancy.current_tenant_id()
+    if image.tenant_id != tenant_id:
+        raise NotFoundError("Image not found.")
+    raw, _detected, original = _read_upload(file_storage)
+    original_bytes, thumb_bytes, width, height = _encode(raw)
+    sha256 = hashlib.sha256(original_bytes).hexdigest()
+    old_keys = [image.storage_key, image.thumbnail_key]
+    previous_sha256 = image.sha256
+    original_key, thumb_key, original_path, thumb_path = _store_files(tenant_id, original_bytes, thumb_bytes)
+    try:
+        image.storage_key = original_key
+        image.thumbnail_key = thumb_key
+        image.original_name = original
+        image.content_type = "image/jpeg"
+        image.size_bytes = len(original_bytes)
+        image.width = width
+        image.height = height
+        image.sha256 = sha256
+        audit.log_event(
+            "product.image_replaced", "product", image.product_id,
+            "Replaced product image",
+            details={"image_id": image.id, "sha256": sha256, "previous_sha256": previous_sha256},
+            user_id=user_id,
+        )
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        _unlink_quietly(original_path, thumb_path)
+        raise
+    _remove_keys(old_keys, keep=(original_key, thumb_key))
+    return image
 
 
 def get_image_or_404(image_id: int) -> ProductImage:

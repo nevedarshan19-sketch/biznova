@@ -5,6 +5,7 @@ from flask import Blueprint, flash, g, redirect, render_template, request
 from sqlalchemy import or_, select
 
 from app.blueprints.common import attempt, page_number, period_from_request, search_term
+from app.blueprints.guards import active_required
 from app.extensions import db
 from app.models import BusinessSettings, Product, Purchase, Sale, SalesReturn
 from app.security import login_required
@@ -140,6 +141,7 @@ def index():
 
 @sales_bp.route("/new", methods=["GET", "POST"])
 @permission_required("sales.manage")
+@active_required
 def create():
     return transaction_form("sale")
 
@@ -152,6 +154,7 @@ def detail(transaction_id):
 
 @sales_bp.post("/<int(min=1,max=2147483647):transaction_id>/void")
 @permission_required("sales.void")
+@active_required
 def void(transaction_id):
     return transaction_detail("sale", transaction_id, void=True)
 
@@ -164,6 +167,7 @@ def purchase_index():
 
 @purchases_bp.route("/new", methods=["GET", "POST"])
 @permission_required("purchases.manage")
+@active_required
 def purchase_create():
     return transaction_form("purchase")
 
@@ -176,5 +180,6 @@ def purchase_detail(transaction_id):
 
 @purchases_bp.post("/<int(min=1,max=2147483647):transaction_id>/void")
 @permission_required("purchases.void")
+@active_required
 def purchase_void(transaction_id):
     return transaction_detail("purchase", transaction_id, void=True)

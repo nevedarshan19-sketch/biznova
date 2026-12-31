@@ -1,0 +1,156 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui with context %}
+{% block title %}Billing &amp; plan{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <p class="eyebrow">SUBSCRIPTION &amp; BILLING</p>
+    <h1>Your plan<span class="accent-dot">.</span></h1>
+    <p class="page-description">Your workspace data, exports and sign-in always remain available. Choose a monthly plan when your trial ends or to unlock more features.</p>
+  </div>
+  {% if is_owner %}<a class="btn btn-secondary" href="/billing/export/orders.csv">{{ ui.icon('download') }}Export billing history</a>{% endif %}
+</div>
+
+<section class="card">
+  <div class="card-heading">
+    <div>
+      <p class="eyebrow">CURRENT STATUS</p>
+      <h2>{{ entitlement.status_label }}</h2>
+    </div>
+    <span class="commercial-badge {% if entitlement.is_expired %}is-danger{% elif entitlement.is_trial %}is-warning{% elif entitlement.is_legacy %}is-neutral{% endif %}">{{ entitlement.plan_name }}</span>
+  </div>
+  <div class="commercial-status">
+    <div class="commercial-stat"><small>Trial started</small><strong>{{ entitlement.trial_started_at.strftime('%d %b %Y, %H:%M UTC') if entitlement.trial_started_at else '—' }}</strong></div>
+    <div class="commercial-stat"><small>Trial ends</small><strong>{{ entitlement.trial_ends_at.strftime('%d %b %Y, %H:%M UTC') if entitlement.trial_ends_at else '—' }}</strong></div>
+    <div class="commercial-stat"><small>Days left in trial</small><strong>{{ entitlement.days_left if entitlement.is_trial else '—' }}</strong></div>
+    <div class="commercial-stat"><small>Paid plan renews / ends</small><strong>{{ entitlement.plan_expires_at.strftime('%d %b %Y, %H:%M UTC') if entitlement.plan_expires_at else '—' }}</strong></div>
+    <div class="commercial-stat"><small>Team limit</small><strong>{{ entitlement.limits.max_users if entitlement.limits.max_users else ('Unlimited' if entitlement.limits.max_users is none and entitlement.is_legacy else '0 (read-only)') }}</strong></div>
+    <div class="commercial-stat"><small>Branch limit</small><strong>{{ entitlement.limits.max_branches if entitlement.limits.max_branches else ('Unlimited' if entitlement.limits.max_branches is none and entitlement.is_legacy else '0 (read-only)') }}</strong></div>
+  </div>
+  {% if entitlement.is_legacy %}
+  <p class="commercial-note">This workspace is grandfathered as active from before Commercial 1.0. All modules and exports remain available without a subscription.</p>
+  {% elif entitlement.is_expired %}
+  <div class="notice notice-error" role="alert">{{ ui.icon('alert') }}<p>Your trial has expired. New business transactions and paid features are paused. Your records are preserved, exports remain available, and you can subscribe below to resume.</p></div>
+  {% elif entitlement.is_trial %}
+  <p class="commercial-note">Your {{ entitlement.plan_name }} starts when the workspace was created in UTC and never resets for new users or future sign-ins. You will receive in-app reminders at 30, 15, 7, 3, 2 and 1 days left.</p>
+  {% else %}
+  <p class="commercial-note">Your {{ entitlement.plan_name }} plan is active until {{ entitlement.plan_expires_at.strftime('%d %b %Y, %H:%M UTC') if entitlement.plan_expires_at else '—' }}. Each monthly payment adds 30 days.</p>
+  {% endif %}
+</section>
+
+{% if pending %}
+<section class="card commercial-section">
+  <h2>Pending order</h2>
+  <p class="muted">You have an unpaid order for the <strong>{{ pending.plan_name }}</strong> plan ({{ pending.amount_paise|money }}). Complete it or cancel it before choosing another plan.</p>
+  <div class="heading-actions">
+    <a class="btn btn-primary btn-small" href="/billing/checkout/{{ pending.id }}">Complete payment {{ ui.icon('arrow') }}</a>
+    {% if is_owner %}<form method="post" action="/billing/orders/{{ pending.id }}/cancel">{{ ui.csrf() }}<button class="btn btn-secondary btn-small" type="submit">Cancel order</button></form>{% endif %}
+  </div>
+</section>
+{% endif %}
+
+{% if not billing_configured %}
+<div class="notice notice-info" role="status">{{ ui.icon('info') }}<p>Online subscription billing is not configured yet. A platform administrator must add test-mode Razorpay billing credentials before checkout can create a provider order.</p></div>
+{% endif %}
+
+<section id="plans" class="commercial-section" aria-labelledby="plans-title">
+  <div class="section-title">
+    <div>
+      <p class="eyebrow">MONTHLY PLANS</p>
+      <h2 id="plans-title">Simple plans, billed monthly in INR</h2>
+      <p class="muted">Prices are per workspace, per month. Upgrades and renewals add 30 days from payment capture. GST invoicing for the subscription is handled by the merchant account configured for Razorpay billing.</p>
+    </div>
+  </div>
+  <div class="commercial-grid">
+    {% for plan in plans %}
+    <article class="plan-card {% if entitlement.plan_code == plan.code and entitlement.is_paid %}is-current{% endif %}">
+      <div>
+        <h3>{{ plan.name }}</h3>
+        <p class="plan-price">{{ plan.price_paise|money }} <small>/ month</small></p>
+      </div>
+      <p class="plan-summary">{{ plan.summary }}</p>
+      <div class="plan-meta">
+        <span class="commercial-badge is-neutral">{{ plan.limits.max_users or 'Unlimited' }} users</span>
+        <span class="commercial-badge is-neutral">{{ plan.limits.max_branches or 'Unlimited' }} branches</span>
+        {% if entitlement.plan_code == plan.code and entitlement.is_paid %}<span class="commercial-badge">Current plan</span>{% endif %}
+      </div>
+      <ul class="plan-features">
+        {% for feature in plan.features %}
+        <li>{{ ui.icon('check') }}<span>{{ feature_labels.get(feature, feature) }}</span></li>
+        {% endfor %}
+      </ul>
+      {% if entitlement.is_legacy %}
+        <span class="commercial-note">Legacy active — no payment required.</span>
+      {% elif not is_owner %}
+        <span class="commercial-note">Only the workspace owner can change the plan.</span>
+      {% elif not billing_configured %}
+        <button class="btn btn-secondary" type="button" disabled>Checkout not configured</button>
+      {% else %}
+        <form method="post" action="/billing/checkout">
+          {{ ui.csrf() }}
+          <input type="hidden" name="plan_code" value="{{ plan.code }}">
+          <button class="btn {% if entitlement.plan_code == plan.code and entitlement.is_paid %}btn-secondary{% else %}btn-primary{% endif %}" type="submit">
+            {{ 'Renew plan' if entitlement.plan_code == plan.code and entitlement.is_paid else ('Choose ' ~ plan.name) }} {{ ui.icon('arrow') }}
+          </button>
+        </form>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="card commercial-section" aria-labelledby="compare-title">
+  <div class="card-heading"><div><p class="eyebrow">FEATURE ENTITLEMENTS</p><h2 id="compare-title">What each plan includes</h2></div></div>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Plan feature comparison">
+    <table class="feature-matrix">
+      <thead><tr><th scope="col">Capability</th>{% for plan in plans %}<th scope="col">{{ plan.name }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        {% for feature in feature_labels %}
+        <tr>
+          <th scope="row">{{ feature_labels[feature] }}</th>
+          {% for plan in plans %}
+          <td>{% if feature in plan.features %}<span class="yes">Included</span>{% else %}<span class="no">—</span>{% endif %}</td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="commercial-note">Feature availability is enforced on the server for every workspace route. Export endpoints stay available during a read-only expired state so you can keep your records.</p>
+</section>
+
+<section class="card commercial-section" aria-labelledby="orders-title">
+  <div class="card-heading"><div><p class="eyebrow">BILLING HISTORY</p><h2 id="orders-title">Subscription orders</h2></div></div>
+  {% if orders %}
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Subscription orders">
+    <table class="feature-matrix">
+      <thead><tr><th scope="col">Created (UTC)</th><th scope="col">Plan</th><th scope="col" class="numeric">Amount</th><th scope="col">Status</th><th scope="col">Receipt</th><th scope="col">Covered period</th><th scope="col">Action</th></tr></thead>
+      <tbody>
+        {% for order in orders %}
+        <tr>
+          <td>{{ order.created_at.strftime('%d %b %Y, %H:%M') }}</td>
+          <td>{{ order.plan_name }}</td>
+          <td class="numeric">{{ order.amount_paise|money }}</td>
+          <td><span class="commercial-badge {% if order.status == 'failed' %}is-danger{% elif order.status == 'paid' %}is-neutral{% elif order.status == 'cancelled' %}is-neutral{% else %}is-warning{% endif %}">{{ order.status }}</span></td>
+          <td class="mono">{{ order.receipt }}</td>
+          <td>{% if order.period_start and order.period_end %}{{ order.period_start.strftime('%d %b') }} – {{ order.period_end.strftime('%d %b %Y') }}{% else %}—{% endif %}</td>
+          <td>{% if order.status == 'created' and is_owner %}<a href="/billing/checkout/{{ order.id }}">Open</a>{% else %}—{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">No subscription orders yet.</p>
+  {% endif %}
+</section>
+
+{% if is_owner %}
+<section class="card commercial-section" aria-labelledby="webhook-title">
+  <h2 id="webhook-title">Payment webhook endpoint</h2>
+  <p class="muted">Configure this endpoint in your Razorpay <strong>billing</strong> merchant account (separate from customer invoice payment webhooks). Events are verified with the billing webhook secret and processed idempotently.</p>
+  <p class="mono commercial-code" id="billing-webhook-url">{{ webhook_url }}</p>
+  <button class="btn btn-secondary btn-small" type="button" data-copy-target="billing-webhook-url">Copy webhook URL</button>
+</section>
+{% endif %}
+{% endblock %}

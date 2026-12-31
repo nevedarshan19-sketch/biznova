@@ -170,6 +170,29 @@ def register_cli(app):
         _persist()
         click.echo(f"Owner '{username}' created in the default workspace.")
 
+    @app.cli.command("create-platform-admin")
+    @click.option("--username", prompt=True)
+    @click.option("--display-name", prompt=True)
+    @click.password_option(confirmation_prompt=True)
+    def create_platform_admin(username, display_name, password):
+        """Create a separate platform operator account for the commercial console."""
+        from app.services import commercial
+        from app.services.errors import ServiceError
+        try:
+            admin = commercial.create_platform_admin(username, password, display_name)
+        except ServiceError as exc:
+            db.session.rollback()
+            raise click.ClickException(exc.message) from exc
+        click.echo(f"Platform admin '{admin.username}' created. Sign in at /platform/login.")
+
+    @app.cli.command("seed-plans")
+    def seed_plans():
+        """Create missing commercial plan rows from the built-in defaults."""
+        from app.services import commercial
+        commercial.ensure_plans_seeded()
+        db.session.commit()
+        click.echo("Commercial plan defaults ensured (existing plans left unchanged).")
+
     @app.cli.command("seed-demo")
     def seed_demo():
         """Seed fictional data only into an empty, explicitly configured demo DB."""

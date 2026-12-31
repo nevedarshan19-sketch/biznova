@@ -2,6 +2,7 @@
 from flask import Blueprint, abort, flash, g, jsonify, redirect, render_template, request, send_file
 
 from app.blueprints.common import attempt
+from app.blueprints.guards import active_required, feature_required, module_required
 from app.extensions import db
 from app.models import DASHBOARD_LAYOUTS, SHOP_CATEGORIES, SHOP_MEDIA_KINDS
 from app.security import login_required
@@ -22,6 +23,8 @@ def _wants_json() -> bool:
 
 @bp.get("/onboarding")
 @permission_required("settings.manage")
+@module_required("shop")
+@feature_required("shop")
 def onboarding():
     profile = shop_media.shop_profile()
     if profile["onboarding_completed"] and request.args.get("redo") != "1":
@@ -38,6 +41,9 @@ def onboarding():
 
 @bp.post("/onboarding/profile")
 @permission_required("settings.manage")
+@module_required("shop")
+@feature_required("shop")
+@active_required
 def onboarding_profile():
     result, errors, status = attempt(lambda: shop_media.update_shop_profile(request.form, g.user))
     if _wants_json():
@@ -59,6 +65,9 @@ def onboarding_profile():
 
 @bp.post("/onboarding/complete")
 @permission_required("settings.manage")
+@module_required("shop")
+@feature_required("shop")
+@active_required
 def onboarding_complete():
     shop_media.mark_onboarding(g.user, completed=True)
     flash(f"Welcome to {g.business.business_name}! Your digital shop is ready.", "success")
@@ -67,6 +76,9 @@ def onboarding_complete():
 
 @bp.post("/onboarding/skip")
 @permission_required("settings.manage")
+@module_required("shop")
+@feature_required("shop")
+@active_required
 def onboarding_skip():
     shop_media.mark_onboarding(g.user, completed=False)
     flash("Onboarding skipped — customize your shop anytime from My Shop.", "info")
@@ -75,6 +87,8 @@ def onboarding_skip():
 
 @bp.get("/studio")
 @permission_required("settings.manage")
+@module_required("shop")
+@feature_required("shop")
 def studio():
     profile = shop_media.shop_profile()
     return render_template(
@@ -89,6 +103,9 @@ def studio():
 
 @bp.post("/profile")
 @permission_required("settings.manage")
+@module_required("shop")
+@feature_required("shop")
+@active_required
 def update_profile():
     result, errors, status = attempt(lambda: shop_media.update_shop_profile(request.form, g.user))
     if _wants_json():
@@ -112,6 +129,9 @@ def update_profile():
 
 @bp.post("/layout")
 @permission_required("settings.manage")
+@module_required("shop")
+@feature_required("shop")
+@active_required
 def update_layout():
     layout = (request.form.get("dashboard_layout") or (request.get_json(silent=True) or {}).get("dashboard_layout") or "").strip()
     try:
@@ -129,6 +149,9 @@ def update_layout():
 
 @bp.post("/media/upload")
 @permission_required("settings.manage")
+@module_required("shop")
+@feature_required("shop")
+@active_required
 def upload_media():
     kind = (request.form.get("kind") or "").strip().lower()
     if kind not in SHOP_MEDIA_KINDS:
@@ -157,6 +180,9 @@ def upload_media():
 
 @bp.post("/media/<int(min=1,max=2147483647):media_id>/update")
 @permission_required("settings.manage")
+@module_required("shop")
+@feature_required("shop")
+@active_required
 def update_media(media_id):
     form = request.form if request.form else (request.get_json(silent=True) or {})
     try:
@@ -175,6 +201,9 @@ def update_media(media_id):
 
 @bp.post("/media/<int(min=1,max=2147483647):media_id>/delete")
 @permission_required("settings.manage")
+@module_required("shop")
+@feature_required("shop")
+@active_required
 def delete_media(media_id):
     try:
         shop_media.delete_shop_media(media_id, g.user)
@@ -195,6 +224,8 @@ def delete_media(media_id):
 
 @bp.get("/media/<int(min=1,max=2147483647):media_id>/<size>")
 @login_required
+@module_required("shop")
+@feature_required("shop", allow_expired=True)
 def media_file(media_id, size):
     if size not in {"full", "medium", "thumb"}:
         abort(404)
@@ -207,6 +238,8 @@ def media_file(media_id, size):
 
 @bp.get("/media")
 @login_required
+@module_required("shop")
+@feature_required("shop", allow_expired=True)
 def media_list():
     profile = shop_media.shop_profile()
     return jsonify({
